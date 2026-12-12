@@ -73,11 +73,16 @@ italics; it is not repeated here.
       and the log-bound warning now print the one-line reason `doctor` uses, plus
       the file's full path. It ships in the next build; 1.0.0's CHANGELOG entry
       should name it.
-- [ ] **Measure #68 with the installed agent** — that Full Disk Access lets
+- [x] **Measure #68 with the installed agent** — that Full Disk Access lets
       `~/bin/stickiesctl` request downloads under `launchd` (a fresh build without
       it was refused with 257, and listing raised a consent prompt), and how soon
-      watch mode's folder watcher starts the next pass once a file lands. Needs
-      the M8 build installed and Full Disk Access granted again.
+      watch mode's folder watcher starts the next pass once a file lands. Done
+      2026-12-12 on the mini, with two synthetic homes over an unpinned scratch
+      iCloud folder, since the real one is pinned and iCloud re-fetches evicted
+      files in it within 5 s by itself. Under `launchd` the installed binary
+      asked for an evicted manifest with no 257 and no prompt, and it landed
+      within 5 s. A watching agent's next pass ran within 2 s of it landing.
+      Recorded under #68's limitation in ARCHITECTURE.
 - [x] **Lock the container between processes** (*Lock the container…*).
       Done 2026-12-12 (#69). `WriterLock`, a `flock` in Application Support, held
       per sync pass and by `scan`, `import`, `restore` and each `watch` scan;

@@ -714,9 +714,14 @@ the exchange is arithmetic an attacker can also do.
   Drive only, online only.** On macOS 27 a program under `launchd` may ask iCloud
   for a file only if macOS has allowed it to use iCloud Drive files; otherwise
   the request is refused (257) and the file reads as unreadable, with the reason,
-  until someone grants it. The agent's Full Disk Access is expected to count and
-  has not been measured doing so. #68 was measured against iCloud Drive with a
-  network. Another file provider that keeps
+  until someone grants it. Full Disk Access counts: on 2026-12-12 the installed
+  1.0.0-rc.1 binary, holding it and run under `launchd`, read an evicted file in
+  an unpinned iCloud folder as downloading, asked for it without a refusal or a
+  consent prompt, and had it within 5 seconds; a watching agent's next pass ran
+  within 2 seconds of it landing and cleared the warning. A folder set to "Keep
+  Downloaded" never reaches this path at all: iCloud brought an evicted file in
+  the real, pinned sync folder back within 5 seconds, unasked. #68 was measured
+  against iCloud Drive with a network. Another file provider that keeps
   dataless files (Dropbox, OneDrive) may refuse `startDownloadingUbiquitousItem`;
   the file then reads as unreadable, with the reason, and never as absent — but
   nothing fetches it, so its notes do not arrive until "Keep Downloaded" or a

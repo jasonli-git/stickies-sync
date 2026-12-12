@@ -36,7 +36,7 @@ struct ContainerProbeTests {
             #expect(report.access == .missing)
             #expect(report.notes.isEmpty)
             #expect(report.savedState == .missing)
-            #expect(report.overallStatus == .failure)
+            #expect(report.overallStatus == .warning)  // a failure until #75
         }
     }
 

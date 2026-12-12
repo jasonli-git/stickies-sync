@@ -87,9 +87,7 @@ public struct StickiesReader {
     /// collected into the snapshot instead, so one broken note does not hide the
     /// other forty.
     public func read() throws -> StickiesSnapshot {
-        let contents = directory.classify(
-            entryNames: try fileManager.contentsOfDirectory(atPath: path(directory.root))
-        )
+        let contents = directory.classify(entryNames: try listContainer())
         let state = try readState(expected: contents.hasSavedState)
 
         var notes: [StickyNote] = []
@@ -113,6 +111,39 @@ public struct StickiesReader {
             unrecognizedEntries: contents.unrecognized,
             savedState: state
         )
+    }
+
+    /// A container that does not exist is a Mac that has never opened Stickies,
+    /// whose notes are none: macOS creates the container on the app's first
+    /// launch. Only absence reads as empty. A container that exists and cannot
+    /// be listed — a Full Disk Access denial, most often — keeps throwing,
+    /// because reading that as "no notes" is how a whole container gets
+    /// recorded as deleted. Absence is told by the error, not by asking
+    /// `fileExists` first, which a denial can also answer with "no".
+    private func listContainer() throws -> [String] {
+        do {
+            return try fileManager.contentsOfDirectory(atPath: path(directory.root))
+        } catch where Self.isAbsence(error) {
+            return []
+        }
+    }
+
+    /// True only when the container does not exist. A container that exists
+    /// but cannot be listed is not "never opened", so this answers false and
+    /// leaves the listing to fail where it is read.
+    public var stickiesNeverOpened: Bool {
+        do {
+            _ = try fileManager.contentsOfDirectory(atPath: path(directory.root))
+            return false
+        } catch {
+            return Self.isAbsence(error)
+        }
+    }
+
+    private static func isAbsence(_ error: any Error) -> Bool {
+        let ns = error as NSError
+        return (ns.domain == NSCocoaErrorDomain && ns.code == CocoaError.fileReadNoSuchFile.rawValue)
+            || (ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOENT))
     }
 
     /// A container with no state file is a normal empty container, not an error:

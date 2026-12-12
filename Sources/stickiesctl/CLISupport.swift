@@ -180,6 +180,15 @@ extension ContainerOptions {
     func requireReadableContainer(_ action: String) throws {
         let report = ContainerProbe.forHome(home).run()
         guard report.access != .readable else { return }
+        // Nothing to read yet, so nothing to prove: the agent waits for
+        // Stickies' first launch, and doctor says so if it is then denied.
+        if report.access == .missing {
+            printError(
+                "note: Stickies has never been opened on this Mac, so whether this can read it is "
+                    + "not known yet. Open Stickies once, then check `stickiesctl doctor`."
+            )
+            return
+        }
 
         let failures = report.diagnostics()
             .filter { $0.status == .failure }

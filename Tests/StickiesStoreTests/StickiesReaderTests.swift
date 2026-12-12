@@ -160,12 +160,14 @@ struct StickiesReaderTests {
         }
     }
 
-    @Test("A missing container throws, because the caller cannot work around it")
-    func throwsOnAMissingContainer() throws {
+    // Until #75 this threw, which failed every sync pass on a Mac that had
+    // never opened Stickies. A container that exists and cannot be listed
+    // still throws; see NeverOpenedContainerTests.
+    @Test("A missing container reads as no notes: Stickies has never been opened here")
+    func readsAMissingContainerAsEmpty() throws {
         try SyntheticHome.run { home in
-            #expect(throws: (any Error).self) {
-                try home.reader().read()
-            }
+            let snapshot = try home.reader().read()
+            #expect(snapshot.notes.isEmpty)
         }
     }
 

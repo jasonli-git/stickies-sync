@@ -85,7 +85,10 @@ struct RestoreCommand: ParsableCommand {
     }
 
     private func restore() throws {
-        guard let stickyIdentifier, let id = StickyID(rawValue: stickyIdentifier) else {
+        guard let stickyIdentifier else {
+            throw ValidationError("name the note to restore, or pass --all")
+        }
+        guard let id = StickyID(rawValue: stickyIdentifier) else {
             throw ValidationError("\(stickyIdentifier) is not a usable sticky identifier")
         }
 

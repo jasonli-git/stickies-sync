@@ -46,6 +46,14 @@ struct DiagnosticsTests {
         #expect(report.overallStatus == .failure)
     }
 
+    @Test("A container never created is a warning naming the remedy, not a failure")
+    func neverOpenedIsAWarning() throws {
+        let report = report(access: .missing)
+        let diagnostic = try #require(report.diagnostic(named: "Stickies container"))
+        #expect(diagnostic.status == .warning)
+        #expect(diagnostic.detail.contains("never been opened"))
+    }
+
     @Test("A background Stickies is fine; a frontmost one is a reason to wait")
     func runStateDrivesTheWriteAdvice() throws {
         #expect(report(runState: .notRunning).diagnostic(named: "Stickies process")?.status == .ok)

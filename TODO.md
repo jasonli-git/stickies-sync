@@ -120,7 +120,7 @@ italics; it is not repeated here.
 
 ### Other
 
-- [ ] **`sync` fails outright on a Mac that has never opened Stickies** —
+- [x] **`sync` fails outright on a Mac that has never opened Stickies** —
       `The folder "Stickies" doesn't exist`. Found in Milestone 5 by pairing a
       synthetic Mac with no container; still present on 2026-12-12, since
       `StickiesReader.read` lists the container with `contentsOfDirectory`, which
@@ -129,7 +129,11 @@ italics; it is not repeated here.
       absent" (a Mac that has never run Stickies, so an empty snapshot) from
       "cannot list it" (a permission denial, which must keep throwing, per the
       limitation that a TCC denial can look like an empty directory). The write
-      path would need to create the container too.
+      path would need to create the container too. Fixed 2026-12-12 (#75), on
+      `fix/sync-without-stickies`: an absent container reads as no notes and the
+      Mac publishes; applying waits, with a warning, until Stickies has been
+      opened once, rather than creating the container by hand. 8 tests, 351 in
+      total. Ships in the next build, with the log fix.
 
 ## Milestone 0 — Scaffolding ✅
 

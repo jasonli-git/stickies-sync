@@ -46,6 +46,11 @@ public enum ApplyRefusal: Error, Equatable, CustomStringConvertible {
     /// was and will save that back over anything written now, so nothing is
     /// left written; the next pass tries again (#73).
     case stickiesOpenedDuringApply
+    /// Stickies has never run on this Mac, so its container does not exist.
+    /// macOS creates it on the app's first launch, and one made by hand is a
+    /// guess at what that launch would have made; so nothing is written until
+    /// the person opens Stickies once. Nothing was done.
+    case stickiesNeverOpened
 
     public var description: String {
         switch self {
@@ -64,6 +69,9 @@ public enum ApplyRefusal: Error, Equatable, CustomStringConvertible {
         case .stickiesOpenedDuringApply:
             "Stickies was opened while notes were being written into it, so nothing was left written; "
                 + "the next pass tries again"
+        case .stickiesNeverOpened:
+            "Stickies has never been opened on this Mac, so there is nowhere to put notes yet; "
+                + "open Stickies once, and the next pass brings them in"
         }
     }
 }
@@ -140,6 +148,7 @@ public struct ApplyCoordinator {
     public func apply(_ request: ApplyRequest, dryRun: Bool = false) throws -> ApplyOutcome {
         var outcome = ApplyOutcome(wasDryRun: dryRun)
         guard !request.isEmpty else { return outcome }
+        if reader.stickiesNeverOpened { throw ApplyRefusal.stickiesNeverOpened }
 
         if dryRun {
             let snapshot = try reader.read()

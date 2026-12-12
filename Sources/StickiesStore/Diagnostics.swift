@@ -59,10 +59,14 @@ extension ContainerReport {
         case .readable:
             return Diagnostic(name: name, status: .ok, detail: directory.path(percentEncoded: false))
         case .missing:
+            // A warning, not a failure: syncing works without it, publishing
+            // and taking nothing in until macOS creates the container on
+            // Stickies' first launch.
             return Diagnostic(
                 name: name,
-                status: .failure,
-                detail: "not found at \(directory.path(percentEncoded: false)) — has Stickies ever run on this Mac?"
+                status: .warning,
+                detail: "not created yet at \(directory.path(percentEncoded: false)) — Stickies has never "
+                    + "been opened on this Mac; open it once and the next sync brings notes in"
             )
         case .notADirectory:
             return Diagnostic(

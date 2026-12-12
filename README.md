@@ -388,8 +388,9 @@ earlier text, `stickiesctl history <sticky-id>` and
 `stickiesctl restore <sticky-id> --version <seq>` are simpler.
 
 **Setting up a Mac again from nothing.** Follow **Setup** and the pairing steps
-above, and approve it from a Mac that still syncs. The new Mac takes in every
-note. Anything already in its Stickies is kept and synced too. Restoring the Mac
+above, and approve it from a Mac that still syncs. Open Stickies on it once if it
+never has been: until then it syncs but has nowhere to put notes, and says so.
+The new Mac then takes in every note. Anything already in its Stickies is kept and synced too. Restoring the Mac
 from a backup or with Migration Assistant also copies the sync database, and
 the first pass notices and carries on as a new device, keeping both versions
 wherever they differ.

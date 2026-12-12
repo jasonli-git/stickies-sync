@@ -110,4 +110,108 @@ struct PassReporterTests {
         #expect(reporter.decide(both).shouldReport)
         #expect(reporter.decide(standing).shouldReport == false)
     }
+
+    // MARK: - Passes that throw
+
+    /// A permission denial shaped like the one macOS 27 produced, with a fresh
+    /// underlying error each time — so its description differs by an address on
+    /// every pass even though nothing about the cause has changed.
+    private func denial() -> NSError {
+        NSError(
+            domain: NSCocoaErrorDomain,
+            code: NSFileReadNoPermissionError,
+            userInfo: [
+                NSFilePathErrorKey: "/Users/someone/Library/Containers/com.apple.Stickies/Data/Library/Stickies",
+                NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)),
+            ]
+        )
+    }
+
+    @Test("A failed pass reports when it starts")
+    func failuresReportAtOnset() {
+        var reporter = PassReporter()
+
+        #expect(reporter.decide(failure: denial()).shouldReport)
+    }
+
+    @Test("The same failure is not repeated on every pass")
+    func persistentFailuresAreStatedOnce() {
+        var reporter = PassReporter()
+
+        #expect(reporter.decide(failure: denial()).shouldReport)
+        // 253,880 of these in one log is what this test exists for.
+        #expect(reporter.decide(failure: denial()).shouldReport == false)
+        #expect(reporter.decide(failure: denial()).shouldReport == false)
+    }
+
+    @Test("Two failures that differ only in an address are the same failure")
+    func identityIgnoresAddresses() {
+        let first = denial()
+        let second = denial()
+
+        // The premise of the test above: the descriptions really do differ.
+        #expect(String(describing: first) != String(describing: second))
+        #expect(PassReporter.identity(of: first) == PassReporter.identity(of: second))
+    }
+
+    @Test("A failure with a different cause is reported even while one stands")
+    func newFailuresBreakThrough() {
+        var reporter = PassReporter()
+        let missing = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)
+
+        #expect(reporter.decide(failure: denial()).shouldReport)
+        #expect(reporter.decide(failure: missing).shouldReport)
+    }
+
+    @Test("An explicit pass reports its failure even when it is not new")
+    func explicitFailuresAlwaysReport() {
+        var reporter = PassReporter()
+        _ = reporter.decide(failure: denial())
+
+        #expect(reporter.decide(failure: denial(), explicit: true).shouldReport)
+    }
+
+    @Test("A completed pass after a failure is reported as the recovery")
+    func recoveryFromFailureIsReported() {
+        var reporter = PassReporter()
+        _ = reporter.decide(failure: denial())
+
+        // Quiet in every other respect — nothing changed, nothing warned — and
+        // still worth a line, because the last line said passes were failing.
+        let decision = reporter.decide(quiet())
+        #expect(decision.shouldReport)
+        #expect(decision.failureCleared)
+        #expect(decision.warningsCleared == false)
+
+        #expect(reporter.decide(quiet()).shouldReport == false)
+    }
+
+    @Test("A failure recurring after a recovery is reported again")
+    func recurrenceIsReported() {
+        var reporter = PassReporter()
+        _ = reporter.decide(failure: denial())
+        _ = reporter.decide(quiet())
+
+        #expect(reporter.decide(failure: denial()).shouldReport)
+    }
+
+    @Test("A failure leaves standing warnings to be compared after it clears")
+    func warningsSurviveAFailure() {
+        var reporter = PassReporter()
+        let standing = warning("cannot read note 17")
+        _ = reporter.decide(standing)
+        _ = reporter.decide(failure: denial())
+
+        // The warning was last said before the failure, and is gone now.
+        let decision = reporter.decide(quiet())
+        #expect(decision.failureCleared)
+        #expect(decision.warningsCleared)
+    }
+
+    @Test("A Mac that never failed has no failure to clear")
+    func nothingFailedNothingCleared() {
+        var reporter = PassReporter()
+
+        #expect(reporter.decide(quiet(), explicit: true).failureCleared == false)
+    }
 }

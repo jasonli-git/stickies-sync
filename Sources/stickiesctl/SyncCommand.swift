@@ -80,7 +80,7 @@ struct SyncCommand: ParsableCommand {
         }
         print("")
 
-        let runner = SyncRunner(service: service, replica: replica)
+        let runner = SyncRunner(service: service, replica: replica, interval: interval)
         runner.run(label: "initial pass")
 
         // Three triggers into one serial queue: notes changing here, records
@@ -188,23 +188,36 @@ private final class SyncRunner: @unchecked Sendable {
 
     private let service: SyncService
     private let replica: Replica
-    /// Mutated only from `queue`, which is serial, so the pass that decides what
-    /// to log is never racing another one.
+    /// Both mutated only from `queue`, which is serial, so the pass that decides
+    /// what to log, or whether to run at all, is never racing another one.
     private var reporter = PassReporter()
+    private var backoff: RetryBackoff
 
-    init(service: SyncService, replica: Replica) {
+    init(service: SyncService, replica: Replica, interval: TimeInterval) {
         self.service = service
         self.replica = replica
+        self.backoff = RetryBackoff(base: interval)
     }
 
     func run(label: String?) {
         queue.async { [self] in
+            let explicit = label != nil
+            let now = Date()
+            // A pass someone asked for by name runs whatever the last ones did.
+            // Every other trigger waits out the backoff, and is dropped rather
+            // than deferred: the timer will offer another before long.
+            guard explicit || backoff.allowsAttempt(at: now) else { return }
+
             do {
                 let outcome = try service.syncOnce()
-                let decision = reporter.decide(outcome, explicit: label != nil)
+                let streak = backoff.recordSuccess()
+                let decision = reporter.decide(outcome, explicit: explicit)
                 guard decision.shouldReport else { return }
 
                 if let label { print("[\(label)]") }
+                if decision.failureCleared {
+                    print(Self.recoveryLine(streak, at: now))
+                }
                 print(SyncCommand.render(outcome, replica: replica))
                 for warning in outcome.warnings {
                     printError(warning)
@@ -214,9 +227,36 @@ private final class SyncRunner: @unchecked Sendable {
                 }
             } catch {
                 // A folder that has gone away — an unmounted share, iCloud
-                // evicting a directory — must not end a long-running sync.
-                printError("sync pass failed, still running: \(error)")
+                // evicting a directory — must not end a long-running sync. Nor
+                // may it fill the log: the failure is stated when it starts and
+                // when its cause changes, and the recovery line closes it.
+                backoff.recordFailure(at: now)
+                guard reporter.decide(failure: error, explicit: explicit).shouldReport else { return }
+
+                printError("\(Self.timestamp(now)) sync pass failed, still running: \(error)")
+                printError(
+                    "Said once, not on every pass. Retrying with backoff, at most every "
+                        + "\(Self.minutes(backoff.ceiling)); a line will say when a pass succeeds."
+                )
             }
         }
+    }
+
+    private static func recoveryLine(_ streak: RetryBackoff.Streak?, at now: Date) -> String {
+        guard let streak else {
+            return "\(timestamp(now)) Sync passes are succeeding again."
+        }
+        return "\(timestamp(now)) Sync passes are succeeding again, after \(streak.failures) failed "
+            + "attempt(s) since \(timestamp(streak.since))."
+    }
+
+    /// Absolute and zoned, because the log has no other timestamps and a reader
+    /// of a months-old line has to be able to tell that it is months old.
+    private static func timestamp(_ date: Date) -> String {
+        date.formatted(Date.ISO8601FormatStyle(timeZone: .current))
+    }
+
+    private static func minutes(_ interval: TimeInterval) -> String {
+        interval >= 120 ? "\(Int(interval / 60)) minutes" : "\(Int(interval)) seconds"
     }
 }

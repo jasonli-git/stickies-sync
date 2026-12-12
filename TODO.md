@@ -8,8 +8,8 @@ Working list for the current milestone. Longer-horizon items live in
 Milestone 8 — Trustworthy unattended — on `milestone/m8-trustworthy-unattended`,
 started 2026-12-12. Deliverable: nothing in [ROADMAP.md](ROADMAP.md)'s Milestone 8
 list can lose a note or fail without saying so; it gates 1.0.0. Current task: the
-first item below. Resume by reading its line and the Milestone 8 entry it points
-to.
+first unchecked item below. Resume by reading its line and the Milestone 8 entry
+it points to.
 
 ## Open
 
@@ -18,11 +18,14 @@ to.
 Each item's reasoning is in [ROADMAP.md](ROADMAP.md) under the bullet named in
 italics; it is not repeated here.
 
-- [ ] **Report a failed pass once, and back off while it keeps failing.** A pass
+- [x] **Report a failed pass once, and back off while it keeps failing.** A pass
       that throws is printed on every trigger and never reaches `PassReporter`
       (*Keep the instrument readable*). Stated at onset with a timestamp and when
       it clears with how long it lasted; attempts back off to a ceiling while it
-      persists.
+      persists. Done 2026-12-12 (#61): `PassReporter.decide(failure:)`,
+      `RetryBackoff`, 18 tests, 243 in total. Checked end to end against a
+      synthetic home whose container was made unreadable for 16 seconds: one
+      failure line and one recovery line, four attempts at 1, 2, 4 and 8 seconds.
 - [ ] **Bound the log** — a `newsyslog.d` drop-in or a cap the agent applies
       itself (*Keep the instrument readable*).
 - [ ] **Refuse to tombstone a container that read as empty** (*Refuse to

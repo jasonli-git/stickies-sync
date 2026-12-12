@@ -59,8 +59,8 @@ on, and it is tracked in [ROADMAP.md](ROADMAP.md).
 - **Batching** *(built)* — every incoming change is applied in one batch, so ten
   arriving notes cause one blink rather than ten.
 - **Conflict copies** *(built)* — when the same note changed on two Macs, the
-  later edit keeps the note and the other becomes a second sticky in a
-  distinctive colour. Both Macs derive the same copy independently.
+  later edit keeps the note and the other becomes a second, pink sticky, set
+  slightly down and to the right. Both Macs derive the same copy independently.
 - **Runs in the background** *(built)* — `stickiesctl agent install` sets up a
   `launchd` job that syncs at login. If its passes fail for an hour it posts a
   notification, and another when they recover.
@@ -362,7 +362,9 @@ The copy is marked by colour and a small offset, never by changing its text.
 Keep the version you want, and delete the other on any Mac; the deletion syncs.
 Many copies at once usually follow a sync database that was restored or copied,
 which keeps both versions of every note changed on both sides of it rather than
-choosing.
+choosing. A copy made before 1.0.0 has no visible title strip or close, zoom
+and collapse controls; select it and choose Color → Pink in Stickies to bring
+them back.
 
 **Another Mac's notes do not arrive, but this Mac is syncing.** Run
 `stickiesctl vault status`, which lists every other Mac and whether its records

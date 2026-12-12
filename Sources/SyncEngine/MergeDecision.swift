@@ -173,7 +173,19 @@ public enum MergeDecision {
     /// Macs, so the two copies would differ and immediately conflict with each
     /// other. A colour and an offset are exact numbers that both Macs write
     /// identically, and they are visible the moment the note appears.
-    public static let conflictCopyColor = StickyColor(red: 1, green: 0.6, blue: 0.6)
+    ///
+    /// The colour is Stickies' own Pink, all four parts of it (#77), as Stickies
+    /// wrote them on macOS 27 when a note was set to Color → Pink. It was once
+    /// only a note colour of our own choosing, with the other three left out;
+    /// Stickies then filled those in as transparent black, so a copy's title
+    /// strip and its close, zoom and collapse controls were invisible.
+    public static let conflictCopyPalette = StickyPalette(
+        sticky: StickyColor(red: 1, green: 0.7803921568627451, blue: 0.7803921568627451),
+        spine: StickyColor(red: 1, green: 0.69803921568627447, blue: 0.69803921568627447),
+        control: StickyColor(red: 0.97254901960784312, green: 0.49803921568627452, blue: 0.49803921568627452),
+        highlight: StickyColor(red: 0.88627450980392153, green: 0.45882352941176469, blue: 0.45882352941176469)
+    )
+    public static var conflictCopyColor: StickyColor { conflictCopyPalette.sticky }
     public static let conflictCopyOffset = CGSize(width: 24, height: -24)
 
     private static func markAsConflictCopy(
@@ -182,7 +194,7 @@ public enum MergeDecision {
     ) -> StickyWindowState? {
         guard var state else { return nil }
         state.id = id
-        state.palette = StickyPalette(sticky: conflictCopyColor)
+        state.palette = conflictCopyPalette
         state.frame = state.frame.offsetBy(
             dx: conflictCopyOffset.width,
             dy: conflictCopyOffset.height

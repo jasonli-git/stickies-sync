@@ -254,7 +254,7 @@ struct ConvergenceTests {
             // Marked by appearance, never by editing the text — re-serializing
             // rich text would produce different bytes on each Mac and the copies
             // would then conflict with each other.
-            #expect(copy.windowState?.palette.sticky == MergeDecision.conflictCopyColor)
+            #expect(copy.windowState?.palette == MergeDecision.conflictCopyPalette)
             #expect(copy.package.plainText?.contains("Edited on") == true)
         }
     }

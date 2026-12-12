@@ -201,9 +201,37 @@ struct MergeDecisionTests {
         let copy = try #require(MergeDecision.resolve(local: fromA, remote: fromB)?.conflictCopy)
 
         #expect(copy.note?.package.files == fromA.note?.package.files)
-        #expect(copy.note?.windowState?.palette.sticky == MergeDecision.conflictCopyColor)
+        #expect(copy.note?.windowState?.palette == MergeDecision.conflictCopyPalette)
         #expect(copy.note?.windowState?.id == copy.id)
         #expect(copy.note?.id == copy.id)
+    }
+
+    @Test("The copy carries all four of Stickies' Pink colours, opaque, written as Stickies writes them")
+    func copyCarriesTheWholePalette() throws {
+        // Without the other three, Stickies drew the copy's title strip and its
+        // controls in transparent black: there, but invisible (#77).
+        let palette = MergeDecision.conflictCopyPalette
+        let parts = [palette.sticky, palette.spine, palette.control, palette.highlight]
+        #expect(parts.allSatisfy { $0?.alpha == 1 })
+
+        // Stickies' own values, as 8-bit components: 199, 178, 127, 117 over 255.
+        func eight(_ c: StickyColor?) -> [Double] {
+            guard let c else { return [] }
+            return [c.red, c.green, c.blue].map { ($0 * 255).rounded() }
+        }
+        #expect(eight(palette.sticky) == [255, 199, 199])
+        #expect(eight(palette.spine) == [255, 178, 178])
+        #expect(eight(palette.control) == [248, 127, 127])
+        #expect(eight(palette.highlight) == [226, 117, 117])
+
+        // And all four reach the state entry Stickies reads.
+        let fromA = try record(origin: macA, version: [macA: 2], text: "From A", at: 10)
+        let fromB = try record(origin: macB, version: [macA: 1, macB: 1], text: "From B", at: 20)
+        let copy = try #require(MergeDecision.resolve(local: fromA, remote: fromB)?.conflictCopy)
+        let entry = try #require(copy.note?.windowState?.plist.dictionaryValue)
+        for key in ["StickyColor", "SpineColor", "ControlColor", "HighlightColor"] {
+            #expect(entry[key]?.dictionaryValue?["Alpha"]?.doubleValue == 1, "\(key)")
+        }
     }
 
     @Test("An edit beats a deletion, in either direction, with no copy")

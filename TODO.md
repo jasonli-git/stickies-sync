@@ -7,9 +7,9 @@ Working list for the current milestone. Longer-horizon items live in
 
 Milestone 8 — Trustworthy unattended — released as 1.0.0-rc.1 and installed on
 both Macs (2026-12-12). Current focus: the field run below, which gates 1.0.0.
-Three changes have landed since the candidate and ship in the 1.0.0 build: the
-one-line log reason, syncing on a Mac that has never opened Stickies (#75), and
-the failure notification (#76). To resume: check `doctor` on both Macs, make an
+Four changes have landed since the candidate and ship in the 1.0.0 build: the
+one-line log reason, syncing on a Mac that has never opened Stickies (#75), the
+failure notification (#76), and conflict copies with visible controls (#77). To resume: check `doctor` on both Macs, make an
 edit on each, and once a few days have passed unattended, build 1.0.0 and
 reinstall it on both (re-granting Full Disk Access).
 
@@ -144,6 +144,14 @@ italics; it is not repeated here.
       for warnings and nothing repeated; judged from `last-pass.plist`, so a
       restart neither resets the hour nor repeats it. 8 tests. Ships in the next
       build, with the log fix.
+
+- [x] **Conflict copies have no title strip or controls** — found 2026-12-12 on
+      the mini: both pink copies showed no close, zoom or collapse controls, even
+      when active. The copy set only the note colour and Stickies filled the
+      other three in as transparent black. Fixed 2026-12-12 (#77), on
+      `fix/conflict-copy-palette`: copies use Stickies' own Pink, all four
+      colours, read from the two copies after recolouring them in Stickies. 1
+      new test, 2 tightened. Ships in the next build.
 
 ### After 1.0.0
 

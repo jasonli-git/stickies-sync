@@ -5,13 +5,45 @@ Working list for the current milestone. Longer-horizon items live in
 
 ## Now
 
-Milestone 8 — Trustworthy unattended — is next and not started. Its scope is in
-[ROADMAP.md](ROADMAP.md); its tasks are written here when it starts, on
-`milestone/m8-trustworthy-unattended`. The item with field evidence behind it is
-from 2026-12-12: a pass that throws is printed every thirty seconds and never
-reaches `PassReporter`, which buried three months of denied reads on the mini.
+Milestone 8 — Trustworthy unattended — on `milestone/m8-trustworthy-unattended`,
+started 2026-12-12. Deliverable: nothing in [ROADMAP.md](ROADMAP.md)'s Milestone 8
+list can lose a note or fail without saying so; it gates 1.0.0. Current task: the
+first item below. Resume by reading its line and the Milestone 8 entry it points
+to.
 
 ## Open
+
+### Milestone 8 — Trustworthy unattended
+
+Each item's reasoning is in [ROADMAP.md](ROADMAP.md) under the bullet named in
+italics; it is not repeated here.
+
+- [ ] **Report a failed pass once, and back off while it keeps failing.** A pass
+      that throws is printed on every trigger and never reaches `PassReporter`
+      (*Keep the instrument readable*). Stated at onset with a timestamp and when
+      it clears with how long it lasted; attempts back off to a ceiling while it
+      persists.
+- [ ] **Bound the log** — a `newsyslog.d` drop-in or a cap the agent applies
+      itself (*Keep the instrument readable*).
+- [ ] **Refuse to tombstone a container that read as empty** (*Refuse to
+      tombstone…*).
+- [ ] **Refuse a change too large to be an edit** — the share is a judgement call
+      to propose, not to guess (*Refuse a change too large…*).
+- [ ] **Survive the loss or rollback of the replica** — an incarnation in the
+      manifest, and a published high-water mark a database restore cannot rewind
+      (*Survive the loss…*).
+- [ ] **Tell an evicted iCloud file from a missing one** (*Tell an evicted…*).
+- [ ] **Lock the container between processes** (*Lock the container…*).
+- [ ] **Notice an interrupted apply** — a sentinel sharing the lock (*Notice an
+      apply…*).
+- [ ] **Assert that syncing is current** — a `doctor` check on the age of the
+      last successful pass and of each peer's manifest (*Say that syncing is
+      working…*).
+- [ ] **Exercise what has never been exercised** — fault injection and the
+      replica-loss paths as tests (*Exercise what…*).
+- [ ] **A recovery section in README** (#59) (*Write down what to do…*).
+
+### Other
 
 - [ ] **`sync` fails outright on a Mac that has never opened Stickies** —
       `The folder "Stickies" doesn't exist`. Found in Milestone 5 by pairing a
@@ -453,6 +485,13 @@ published by anything that lacks the key is refused rather than applied.
   distinguishes "none have published" from "none this vault can read".
 
 ## Parked / needs user input
+
+- **How should a failing agent reach a human?** Nothing in Milestone 8 does: the
+  log is the only channel, and on 2026-12-12 it had gone unread for three
+  months. Options differ in kind rather than degree — a macOS notification from
+  the agent, a `doctor` line, a status file another tool polls — and the first
+  is a new posture for a process with no UI. Waiting on a decision about which,
+  if any, belongs in 1.0.0.
 
 - Done 2026-08-18: F2 split into F2 (replicated: text, formatting, attachments,
   colour, translucency, float-on-top) and F2a (captured but machine-local: frame,

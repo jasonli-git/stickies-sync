@@ -86,6 +86,27 @@ public struct ContainerBackupStore {
         }
     }
 
+    /// Whether `directory` holds exactly the files the backup does, byte for
+    /// byte. A directory that is not there matches nothing.
+    public func matches(_ backup: Backup, _ directory: URL) throws -> Bool {
+        guard fileManager.fileExists(atPath: directory.path(percentEncoded: false)) else { return false }
+        return try files(under: backup.url) == files(under: directory)
+    }
+
+    private func files(under root: URL) throws -> [String: Data] {
+        guard let walker = fileManager.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else {
+            return [:]
+        }
+        let prefix = root.standardizedFileURL.path(percentEncoded: false)
+        var files: [String: Data] = [:]
+        for case let url as URL in walker
+        where try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+            let path = url.standardizedFileURL.path(percentEncoded: false)
+            files[String(path.dropFirst(prefix.count))] = try Data(contentsOf: url)
+        }
+        return files
+    }
+
     /// Newest first.
     public func backups() throws -> [Backup] {
         guard fileManager.fileExists(atPath: root.path(percentEncoded: false)) else { return [] }

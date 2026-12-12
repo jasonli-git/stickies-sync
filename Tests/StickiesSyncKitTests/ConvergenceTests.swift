@@ -1405,4 +1405,195 @@ struct ConvergenceTests {
             #expect(record.succeededAt != nil)
         }
     }
+
+    // MARK: - What had never been exercised (task 10)
+
+    @Test("A Mac whose clock is days behind keeps both edits of a conflict, the same on both Macs")
+    func clockSkewConverges() throws {
+        try SimulatedMac.pair { a, b, _ in
+            let id = "D0000000-0000-0000-0000-000000000001"
+            try a.writeNote(id, text: "Shared")
+            try settle(a, b)
+
+            // A's clock is three days slow. A edits after B in real time but
+            // before it by every timestamp either Mac will ever see.
+            a.clock.advance(-3 * 86400)
+            b.clock.advance(60)
+            try b.writeNote(id, text: "Edited on B")
+            try a.writeNote(id, text: "Edited on A, later")
+            try settle(a, b, rounds: 6)
+
+            // Found by this test: A's edit used to be lost everywhere, the
+            // conflict copy holding "Shared" instead (#72).
+            #expect(try a.texts() == ["Edited on A, later", "Edited on B"])
+            #expect(try b.texts() == ["Edited on A, later", "Edited on B"])
+
+            // Same words, different colours: no copy, one colour, the same on both.
+            a.clock.advance(60)
+            b.clock.advance(60)
+            try a.writeNote(id, text: "Same words", color: StickyColor(red: 0.6, green: 0.9, blue: 1))
+            try b.writeNote(id, text: "Same words", color: StickyColor(red: 1, green: 0.7, blue: 0.8))
+            try settle(a, b, rounds: 6)
+            let colourA = try a.notes().first { $0.id.rawValue == id }?.windowState?.palette
+            let colourB = try b.notes().first { $0.id.rawValue == id }?.windowState?.palette
+            #expect(colourA == colourB)
+            #expect(try a.texts() == ["Edited on A, later", "Same words"])
+            #expect(try b.texts() == ["Edited on A, later", "Same words"])
+        }
+    }
+
+    // Passes with or without #72, since a pass stamps what it adopts with this
+    // Mac's own time; kept so that stays true.
+    @Test("An edit made after adopting a version from a Mac whose clock runs ahead is the one published")
+    func peerClockAheadDoesNotBuryLocalEdit() throws {
+        try SimulatedMac.pair { a, b, _ in
+            let id = "D0000000-0000-0000-0000-000000000004"
+            b.clock.advance(86400)  // B is a day fast
+            try b.writeNote(id, text: "From B")
+            try settle(a, b)
+
+            a.clock.advance(60)
+            try a.writeNote(id, text: "Then edited on A")
+            try settle(a, b)
+            #expect(try b.texts() == ["Then edited on A"])
+            #expect(try a.texts() == ["Then edited on A"])
+        }
+    }
+
+    @Test("A clock stepped back on one Mac does not bring back that Mac's older text")
+    func clockSteppedBack() throws {
+        try SimulatedMac.pair { a, b, _ in
+            let id = "D0000000-0000-0000-0000-000000000005"
+            try a.writeNote(id, text: "Before the correction")
+            try settle(a, b)
+
+            a.clock.advance(-3600)  // an NTP correction, or a hand-set clock
+            try a.writeNote(id, text: "After the correction")
+            try settle(a, b)
+            #expect(try b.texts() == ["After the correction"])
+            #expect(try a.replica.newestRecoverableVersion(of: try #require(StickyID(rawValue: id)))?.note?.package.plainText
+                == "After the correction")
+        }
+    }
+
+    /// Two Macs that each see their own copy of the folder, and a "syncer" that
+    /// carries A's files to B's copy one at a time, in whatever order a test
+    /// chooses — what iCloud Drive or Syncthing may do.
+    private func separatedPair(
+        _ body: (SimulatedMac, SimulatedMac, _ carry: (_ what: String) throws -> Void, _ snapshot: (String) throws -> Void) throws -> Void
+    ) throws {
+        let root = URL(filePath: NSTemporaryDirectory(), directoryHint: .isDirectory)
+            .appending(path: "StickiesSyncApart-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: root) }
+        let folderA = root.appending(path: "FolderA", directoryHint: .isDirectory)
+        let folderB = root.appending(path: "FolderB", directoryHint: .isDirectory)
+        try fileManager.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: folderB, withIntermediateDirectories: true)
+        let vault = Vault.generate()
+        let a = try SimulatedMac(name: "mac-a", root: root, syncFolder: folderA, vault: vault)
+        let b = try SimulatedMac(name: "mac-b", root: root, syncFolder: folderB, vault: vault)
+        let subtree = "devices/\(a.replica.deviceID.rawValue)"
+
+        // "manifest", "records", or "<snapshot>/manifest" and "<snapshot>/records".
+        func carry(_ what: String) throws {
+            let parts = what.split(separator: "/").map(String.init)
+            let source = parts.count == 2 ? root.appending(path: "snap-\(parts[0])/\(subtree)") : folderA.appending(path: subtree)
+            let destination = folderB.appending(path: subtree)
+            try fileManager.createDirectory(at: destination.appending(path: "records"), withIntermediateDirectories: true)
+            switch parts.last {
+            case "manifest":
+                try? fileManager.removeItem(at: destination.appending(path: "manifest.plist"))
+                try fileManager.copyItem(at: source.appending(path: "manifest.plist"), to: destination.appending(path: "manifest.plist"))
+            default:
+                for name in try fileManager.contentsOfDirectory(atPath: source.appending(path: "records").path(percentEncoded: false)) {
+                    let target = destination.appending(path: "records/\(name)")
+                    try? fileManager.removeItem(at: target)
+                    try fileManager.copyItem(at: source.appending(path: "records/\(name)"), to: target)
+                }
+            }
+        }
+        func snapshot(_ name: String) throws {
+            let target = root.appending(path: "snap-\(name)/\(subtree)")
+            try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fileManager.copyItem(at: folderA.appending(path: subtree), to: target)
+        }
+        try body(a, b, carry, snapshot)
+    }
+
+    @Test("A manifest that arrives before its records is waited out, then followed")
+    func manifestBeforeRecords() throws {
+        try separatedPair { a, b, carry, _ in
+            try a.writeNote(lostNote, text: "Arriving")
+            _ = try a.sync()
+
+            try carry("manifest")
+            let early = try b.sync()
+            #expect(early.adopted.isEmpty)
+            #expect(early.warnings.contains { $0.contains("has not arrived yet") })
+
+            try carry("records")
+            _ = try b.sync()
+            #expect(try b.texts() == ["Arriving"])
+        }
+    }
+
+    @Test("A newer record ahead of its manifest, or an older one behind it, ends on the newest either way")
+    func recordsAndManifestOutOfStep() throws {
+        try separatedPair { a, b, carry, snapshot in
+            try a.writeNote(lostNote, text: "v0")
+            _ = try a.sync()
+            try carry("manifest"); try carry("records")
+            _ = try b.sync()
+
+            a.clock.advance()
+            try a.writeNote(lostNote, text: "v1")
+            _ = try a.sync()
+            try snapshot("v1")
+            a.clock.advance()
+            try a.writeNote(lostNote, text: "v2")
+            _ = try a.sync()
+            try snapshot("v2")
+
+            // The v1 manifest with the v2 record already landed.
+            try carry("v1/manifest"); try carry("v2/records")
+            _ = try b.sync()
+            #expect(try b.texts() == ["v2"])
+
+            // Then, worse: the v2 manifest arrives, and the syncer briefly puts
+            // the v1 record back (a delayed copy finishing late).
+            try carry("v2/manifest"); try carry("v1/records")
+            _ = try b.sync()
+            #expect(try b.texts() == ["v2"])
+
+            try carry("v2/records")
+            _ = try b.sync()
+            #expect(try b.texts() == ["v2"])
+        }
+    }
+
+    @Test("A publish that fails loses nothing: what was taken in and edited goes out on the next pass")
+    func failedPublishLosesNothing() throws {
+        try SimulatedMac.pair { a, b, folder in
+            _ = try a.sync()
+            try b.writeNote("D0000000-0000-0000-0000-000000000002", text: "From B")
+            _ = try b.sync()
+            try a.writeNote("D0000000-0000-0000-0000-000000000003", text: "From A")
+
+            // Its own subtree read-only: a full disk or a locked folder.
+            let subtree = folder.appending(path: "devices/\(a.replica.deviceID.rawValue)")
+            let paths = [subtree, subtree.appending(path: "records")].map { $0.path(percentEncoded: false) }
+            for path in paths { try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path) }
+            defer { for path in paths { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) } }
+
+            #expect(throws: (any Error).self) { try a.sync() }
+            #expect(try a.texts() == ["From A", "From B"])
+
+            for path in paths { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+            _ = try a.sync()
+            _ = try b.sync()
+            #expect(try b.texts() == ["From A", "From B"])
+        }
+    }
 }

@@ -83,8 +83,16 @@ italics; it is not repeated here.
       useless — an idle Mac never rewrites it — so each Mac writes a sealed,
       hourly heartbeat beside it instead; this Mac's passes are kept in
       `last-pass.plist`. 15 tests, 328 in total.
-- [ ] **Exercise what has never been exercised** — fault injection and the
-      replica-loss paths as tests (*Exercise what…*).
+- [x] **Exercise what has never been exercised** — fault injection and the
+      replica-loss paths as tests (*Exercise what…*). Done 2026-12-12. The
+      replica-loss paths were already tests from task 5. Added: a full disk
+      while backing up and while writing, a read-only container, `EINTR` on
+      read, Stickies opened mid-apply, a failed publish, clock skew, and files
+      arriving out of order. Found and fixed two bugs: a clock stepped back lost
+      the edit made after it on every Mac (#72), and Stickies opened mid-apply
+      was written under (#73); also a read-only container no longer reports a
+      failed restore. Syncthing and the real app's quit and relaunch stay
+      untested. 11 tests, 339 in total.
 - [ ] **A recovery section in README** (#59) (*Write down what to do…*).
 
 ### Other

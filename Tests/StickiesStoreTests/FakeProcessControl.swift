@@ -29,6 +29,11 @@ final class FakeProcessControl: StickiesProcessControlling, @unchecked Sendable 
         self.launchError = launchError
     }
 
+    /// Someone opening Stickies, or closing it, behind the coordinator's back.
+    func set(_ newState: StickiesRunState) {
+        lock.withLock { state = newState }
+    }
+
     func runState() -> StickiesRunState {
         lock.withLock { state }
     }

@@ -138,6 +138,7 @@ struct SyntheticHome {
     func coordinator(
         processControl: any StickiesProcessControlling,
         writer overrideWriter: ContainerWriter? = nil,
+        backups overrideBackups: ContainerBackupStore? = nil,
         backupRetention: Int = ApplyCoordinator.defaultBackupRetention,
         journal: ApplyJournal? = nil
     ) -> ApplyCoordinator {
@@ -145,7 +146,7 @@ struct SyntheticHome {
             directory: stickiesDirectory,
             reader: reader(),
             writer: overrideWriter ?? writer(),
-            backups: backupStore(),
+            backups: overrideBackups ?? backupStore(),
             processControl: processControl,
             quitTimeout: 0.1,
             backupRetention: backupRetention,

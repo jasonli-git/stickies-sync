@@ -41,6 +41,11 @@ public enum ApplyRefusal: Error, Equatable, CustomStringConvertible {
     /// The write failed and so did the restore. The backup is still on disk and
     /// is named here, because at this point a person has to look.
     case rollbackFailed(underlying: String, rollbackError: String, backupName: String)
+    /// Stickies was started again — by hand, or by something else — after it
+    /// was quit and before the write had finished. It read the container as it
+    /// was and will save that back over anything written now, so nothing is
+    /// left written; the next pass tries again (#73).
+    case stickiesOpenedDuringApply
 
     public var description: String {
         switch self {
@@ -56,6 +61,9 @@ public enum ApplyRefusal: Error, Equatable, CustomStringConvertible {
         case .rollbackFailed(let underlying, let rollbackError, let backupName):
             "the write failed (\(underlying)) AND the restore failed (\(rollbackError)). "
                 + "The container may be inconsistent. The backup is intact at \(backupName)"
+        case .stickiesOpenedDuringApply:
+            "Stickies was opened while notes were being written into it, so nothing was left written; "
+                + "the next pass tries again"
         }
     }
 }
@@ -208,17 +216,34 @@ public struct ApplyCoordinator {
         }
         outcome.backupName = backup.name
 
+        // Stickies opened since the quit has read the container and will save
+        // its copy back over whatever is written now — after which the next
+        // reconcile would take the old text for a fresh edit here and send it
+        // everywhere. Checked before writing, so usually nothing is written,
+        // and after, for a launch during the write itself.
+        if processControl.runState().isRunning {
+            throw ApplyRefusal.stickiesOpenedDuringApply
+        }
+
         do {
             try writer.apply(
                 notes: request.notes,
                 removing: request.removing,
                 mergingInto: snapshot.savedState
             )
+            if processControl.runState().isRunning {
+                throw ApplyRefusal.stickiesOpenedDuringApply
+            }
         } catch {
             let refusal: ApplyRefusal
             do {
-                try backups.restore(backup, to: directory.root)
-                refusal = .rolledBack(
+                // A write that failed before changing anything — a read-only
+                // container, say — has nothing to undo, and a restore that
+                // then fails would report damage that never happened.
+                if try !backups.matches(backup, directory.root) {
+                    try backups.restore(backup, to: directory.root)
+                }
+                refusal = error as? ApplyRefusal ?? .rolledBack(
                     underlying: String(describing: error),
                     backupName: backup.name
                 )
@@ -229,7 +254,9 @@ public struct ApplyCoordinator {
                     backupName: backup.name
                 )
             }
-            relaunchIfNeeded(wasRunning, into: &outcome)
+            if refusal != .stickiesOpenedDuringApply {
+                relaunchIfNeeded(wasRunning, into: &outcome)
+            }
             throw refusal
         }
 

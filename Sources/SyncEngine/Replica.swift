@@ -690,12 +690,22 @@ public final class Replica {
         try knownNotes().first { $0.id == id }
     }
 
-    /// Newest first.
+    /// Newest first — newest *recorded here*, by insertion order (#72).
+    ///
+    /// Not by `recorded_at`. That is a wall-clock time, and once this Mac's
+    /// clock stepped back — an NTP correction, a hand-set clock, a Mac whose
+    /// clock had run fast — the edit made here a minute ago sorted below the
+    /// version it replaced, and this Mac published the older text under the
+    /// newer version: the edit lost on every Mac. Measured in a two-Mac test
+    /// before this changed. `integrate(_:)` also stores the sending Mac's
+    /// time, which would have done the same; nothing in the sync path calls it. SQLite gives a new row a rowid one
+    /// above the largest in the table, and pruning only ever removes the
+    /// oldest, so rowid order is the order versions were recorded.
     public func versions(of id: StickyID) throws -> [RetainedVersion] {
         try database.query(
             """
             SELECT sticky_id, device_id, seq, archive, is_deletion, recorded_at
-            FROM note_versions WHERE sticky_id = ? ORDER BY recorded_at DESC, seq DESC
+            FROM note_versions WHERE sticky_id = ? ORDER BY rowid DESC
             """,
             [.text(id.rawValue)]
         )
@@ -837,7 +847,7 @@ public final class Replica {
             DELETE FROM note_versions
             WHERE sticky_id = ? AND rowid NOT IN (
                 SELECT rowid FROM note_versions WHERE sticky_id = ?
-                ORDER BY recorded_at DESC, seq DESC LIMIT ?
+                ORDER BY rowid DESC LIMIT ?
             )
             """,
             [.text(id.rawValue), .text(id.rawValue), .integer(versionRetention)]

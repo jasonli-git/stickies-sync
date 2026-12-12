@@ -105,6 +105,14 @@ public protocol SyncTransport: Sendable {
     /// The same place, publishing as `device` — what a replica needs after it
     /// forks to a new identifier.
     func publishing(as device: DeviceID) -> any SyncTransport
+
+    /// This device's sign of life (#71), beside its manifest and never in it,
+    /// so an idle Mac's manifest stays byte-identical. Not rewritten when
+    /// unchanged.
+    func publish(heartbeat: Data) throws
+
+    /// A device's heartbeat as it last wrote it.
+    func heartbeat(of device: DeviceID) -> FolderRead
 }
 
 /// A shared directory in which no device ever writes outside its own subtree.
@@ -137,6 +145,7 @@ public struct FolderTransport: SyncTransport {
 
     static let recordExtension = "rec"
     static let manifestName = "manifest.plist"
+    static let heartbeatName = "heartbeat.plist"
 
     private let root: URL
     private let device: DeviceID
@@ -250,6 +259,17 @@ public struct FolderTransport: SyncTransport {
 
     public func ownManifest() -> FolderRead {
         read(manifestURL(for: device))
+    }
+
+    public func publish(heartbeat: Data) throws {
+        let url = directory(for: device).appending(path: Self.heartbeatName, directoryHint: .notDirectory)
+        if let existing = try? Data(contentsOf: url), existing == heartbeat { return }
+        try fileManager.createDirectory(at: directory(for: device), withIntermediateDirectories: true)
+        try heartbeat.write(to: url, options: .atomic)
+    }
+
+    public func heartbeat(of device: DeviceID) -> FolderRead {
+        read(directory(for: device).appending(path: Self.heartbeatName, directoryHint: .notDirectory))
     }
 
     public func publishing(as device: DeviceID) -> any SyncTransport {

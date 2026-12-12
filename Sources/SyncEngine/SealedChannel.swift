@@ -85,6 +85,38 @@ public struct SealedChannel: Sendable {
         )
     }
 
+    /// What a device's heartbeat says.
+    public enum Heartbeat: Hashable, Sendable {
+        /// The hour of its last completed pass.
+        case at(Date)
+        /// It has written none: a version from before #71, or it has not
+        /// completed a pass since.
+        case none
+        case downloading
+        case unreadable(String)
+    }
+
+    /// Says this Mac completed a pass. Rounded down to the hour, so it changes
+    /// — and the folder carries it to every other Mac — once an hour at most.
+    public func beat(at time: Date) throws {
+        let hour = Date(timeIntervalSince1970: (time.timeIntervalSince1970 / 3600).rounded(.down) * 3600)
+        try transport.publish(heartbeat: try vault.seal(heartbeat: hour, publishedBy: device))
+    }
+
+    public func heartbeat(of peer: DeviceID) -> Heartbeat {
+        switch transport.heartbeat(of: peer) {
+        case .absent: return .none
+        case .downloading: return .downloading
+        case .unreadable(let reason): return .unreadable(reason)
+        case .data(let bytes):
+            do {
+                return .at(try vault.open(heartbeat: bytes, publishedBy: peer))
+            } catch {
+                return .unreadable(String(describing: error))
+            }
+        }
+    }
+
     /// Every peer's manifest that this vault can open, and every one it cannot.
     ///
     /// One peer failing never stops the others: a Mac that has not been paired

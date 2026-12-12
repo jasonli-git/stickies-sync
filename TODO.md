@@ -77,9 +77,12 @@ italics; it is not repeated here.
       backup when nothing else has touched the container, otherwise leaves it
       and names the backup. Without it, a two-Mac test showed an interrupted
       apply stopping sync at the large-change guard. 15 tests, 314 in total.
-- [ ] **Assert that syncing is current** — a `doctor` check on the age of the
+- [x] **Assert that syncing is current** — a `doctor` check on the age of the
       last successful pass and of each peer's manifest (*Say that syncing is
-      working…*).
+      working…*). Done 2026-12-12 (#71). A peer's manifest age turned out to be
+      useless — an idle Mac never rewrites it — so each Mac writes a sealed,
+      hourly heartbeat beside it instead; this Mac's passes are kept in
+      `last-pass.plist`. 15 tests, 328 in total.
 - [ ] **Exercise what has never been exercised** — fault injection and the
       replica-loss paths as tests (*Exercise what…*).
 - [ ] **A recovery section in README** (#59) (*Write down what to do…*).

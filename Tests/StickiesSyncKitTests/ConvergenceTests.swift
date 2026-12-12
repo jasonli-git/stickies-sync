@@ -1339,4 +1339,70 @@ struct ConvergenceTests {
             #expect(try ApplyJournal.forHome(b.home).read() == nil)
         }
     }
+
+    // MARK: - Saying that syncing happens (#71)
+
+    @Test("A pass leaves a record here and a sealed heartbeat in the folder, rewritten once an hour")
+    func passLeavesEvidence() throws {
+        try SimulatedMac.pair { a, b, folder in
+            a.clock.set(Date(timeIntervalSince1970: 1_770_002_400))  // 20 past an hour
+            try a.writeNote(lostNote, text: "Alive")
+            _ = try a.sync()
+
+            #expect(PassRecordStore.forHome(a.home).read()?.succeededAt == a.clock.now())
+
+            let fromB = SealedChannel(
+                transport: FolderTransport(root: folder, device: b.replica.deviceID),
+                vault: b.vault, device: b.replica.deviceID
+            )
+            #expect(fromB.heartbeat(of: a.replica.deviceID) == .at(Date(timeIntervalSince1970: 1_770_001_200)))
+            #expect(fromB.heartbeat(of: b.replica.deviceID) == SealedChannel.Heartbeat.none)
+
+            let file = folder.appending(path: "devices/\(a.replica.deviceID.rawValue)/heartbeat.plist")
+            let modified = { try FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.modificationDate] as? Date }
+            let first = try modified()
+            Thread.sleep(forTimeInterval: 1.1)
+            a.clock.advance(30 * 60)
+            _ = try a.sync()
+            #expect(try modified() == first)
+
+            a.clock.advance(30 * 60)
+            _ = try a.sync()
+            #expect(try modified() != first)
+            #expect(fromB.heartbeat(of: a.replica.deviceID) == .at(Date(timeIntervalSince1970: 1_770_004_800)))
+        }
+    }
+
+    @Test("A heartbeat moved into another Mac's subtree does not open")
+    func heartbeatIsBoundToItsMac() throws {
+        try SimulatedMac.pair { a, b, folder in
+            _ = try a.sync()
+            let devices = folder.appending(path: "devices")
+            let bDir = devices.appending(path: b.replica.deviceID.rawValue)
+            try FileManager.default.createDirectory(at: bDir, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(
+                at: devices.appending(path: "\(a.replica.deviceID.rawValue)/heartbeat.plist"),
+                to: bDir.appending(path: "heartbeat.plist")
+            )
+            let channel = SealedChannel(
+                transport: FolderTransport(root: folder, device: a.replica.deviceID), vault: a.vault, device: a.replica.deviceID
+            )
+            guard case .unreadable = channel.heartbeat(of: b.replica.deviceID) else {
+                Issue.record("a forged heartbeat opened"); return
+            }
+        }
+    }
+
+    @Test("A pass that fails is recorded as failing")
+    func failedPassIsRecorded() throws {
+        try SimulatedMac.pair { a, _, _ in
+            _ = try a.sync()
+            try WriterLock(url: WriterLock.forHome(a.home).url, patience: 0).holding {
+                _ = try? a.sync()
+            }
+            let record = try #require(PassRecordStore.forHome(a.home).read())
+            #expect(record.failure?.contains("has not finished") == true)
+            #expect(record.succeededAt != nil)
+        }
+    }
 }

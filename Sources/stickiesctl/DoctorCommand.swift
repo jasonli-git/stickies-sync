@@ -2,15 +2,18 @@ import ArgumentParser
 import Foundation
 import StickiesFormat
 import StickiesStore
+import StickiesSyncKit
+import SyncEngine
 
 struct DoctorCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "doctor",
-        abstract: "Report whether this Mac's Stickies data can be read.",
+        abstract: "Report whether this Mac's Stickies data can be read, and whether it is syncing.",
         discussion: """
-            Exits non-zero if any check fails. Warnings do not fail the run: an \
-            empty Stickies or a frontmost Stickies is an ordinary state, not a \
-            broken Mac.
+            Exits non-zero if any check fails — including an agent whose passes \
+            are failing or have stopped. Warnings do not fail the run: an empty \
+            Stickies, a frontmost Stickies, or another Mac that has been switched \
+            off for a day is an ordinary state, not a broken Mac.
             """
     )
 
@@ -29,24 +32,76 @@ struct DoctorCommand: ParsableCommand {
         // being an unreadable container. It is not folded into `ContainerReport`:
         // that type answers questions about the *container*, and a key is not
         // one of them.
-        let vault = (try? container.vaultStore().vault())?.keyID
+        let heldVault = try? container.vaultStore().vault()
+        let vault = heldVault?.keyID
 
+        // Whether syncing is happening, not merely failing to complain (#71).
+        let now = Date()
+        let syncing = [
+            SyncHealth.judge(
+                PassRecordStore.forHome(container.home).read(),
+                agentInstalled: FileManager.default.fileExists(
+                    atPath: AgentCommand.plistURL(home: container.home).path(percentEncoded: false)
+                ),
+                lastWake: SyncHealth.lastWake(),
+                now: now
+            ),
+        ] + peerDiagnostics(vault: heldVault, now: now)
+
+        let status = ([report.overallStatus] + syncing.map(\.status)).max() ?? .ok
         if json {
-            print(try DoctorPayload(report: report, diagnostics: diagnostics, vault: vault).encodedJSON())
+            print(try DoctorPayload(report: report, diagnostics: diagnostics + syncing, vault: vault, status: status).encodedJSON())
         } else {
-            print(renderText(report: report, diagnostics: diagnostics, vault: vault))
+            print(renderText(diagnostics: diagnostics, syncing: syncing, vault: vault, status: status))
         }
 
-        if report.overallStatus == .failure {
+        if status == .failure {
             throw ExitCode.failure
+        }
+    }
+
+    /// Each other Mac's heartbeat. Only where this Mac already syncs: doctor
+    /// creates nothing, so no vault, no folder or no sync database means
+    /// there is nothing to ask.
+    private func peerDiagnostics(vault: Vault?, now: Date) -> [Diagnostic] {
+        guard let vault,
+              let folder = SyncConfiguration.load(home: container.home).syncFolder,
+              FileManager.default.fileExists(atPath: container.replicaURL.path(percentEncoded: false))
+        else { return [] }
+        do {
+            let replica = try container.openReplica()
+            let channel = SealedChannel(
+                transport: FolderTransport(root: folder, device: replica.deviceID),
+                vault: vault,
+                device: replica.deviceID
+            )
+            // This Mac's own retired identifiers are not peers (#66).
+            let retired = Set(try replica.formerIdentities().filter { $0.value == .behindItsPublication }.keys)
+            let reading = try channel.peerManifests()
+            let peers = reading.manifests
+                .filter { !retired.contains($0.device) }
+                .map { SyncHealth.Peer(device: $0.device, name: $0.deviceName, heartbeat: channel.heartbeat(of: $0.device)) }
+            return SyncHealth.judge(peers: peers, now: now)
+                + reading.downloading.map {
+                    Diagnostic(name: "peer \($0)", status: .ok, detail: "its manifest is not downloaded to this Mac yet; asked for it")
+                }
+                + (reading.unopened + reading.unreadable).map {
+                    Diagnostic(name: "peer \($0.device)", status: .warning, detail: "cannot read what it published: \($0.reason)")
+                }
+        } catch {
+            return [Diagnostic(name: "peers", status: .warning, detail: "could not read the sync folder: \(error)")]
         }
     }
 }
 
 // MARK: - Text rendering
 
-private func renderText(report: ContainerReport, diagnostics: [Diagnostic], vault: String?) -> String {
-    let width = diagnostics.map(\.name.count).max() ?? 0
+private func renderText(diagnostics: [Diagnostic], syncing: [Diagnostic], vault: String?, status: Diagnostic.Status) -> String {
+    let width = (diagnostics + syncing).map(\.name.count).max() ?? 0
+    func row(_ diagnostic: Diagnostic) -> String {
+        let name = diagnostic.name.padding(toLength: width, withPad: " ", startingAt: 0)
+        return "  \(glyph(for: diagnostic.status))  \(name)   \(diagnostic.detail)"
+    }
     let rows = diagnostics.map { diagnostic in
         let name = diagnostic.name.padding(toLength: width, withPad: " ", startingAt: 0)
         return "  \(glyph(for: diagnostic.status))  \(name)   \(diagnostic.detail)"
@@ -59,7 +114,7 @@ private func renderText(report: ContainerReport, diagnostics: [Diagnostic], vaul
         + (vault.map { "\($0) — records are sealed with it" }
             ?? "none; this Mac cannot sync until `vault init` or `pair request`")
 
-    return (["StickiesSync doctor", ""] + rows + [vaultLine, "", "Result: \(report.overallStatus.rawValue)"])
+    return (["StickiesSync doctor", ""] + rows + [vaultLine] + syncing.map(row) + ["", "Result: \(status.rawValue)"])
         .joined(separator: "\n")
 }
 
@@ -102,11 +157,11 @@ private struct DoctorPayload: Encodable {
     let vault: String?
     let diagnostics: [Entry]
 
-    init(report: ContainerReport, diagnostics: [Diagnostic], vault: String?) {
+    init(report: ContainerReport, diagnostics: [Diagnostic], vault: String?, status: Diagnostic.Status) {
         let (access, accessDetail) = Self.describe(report.access)
         let (savedState, savedStateCount, savedStateDetail) = Self.describe(report.savedState)
 
-        self.status = report.overallStatus.rawValue
+        self.status = status.rawValue
         self.container = report.directory.path(percentEncoded: false)
         self.access = access
         self.accessDetail = accessDetail

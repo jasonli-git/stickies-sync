@@ -30,8 +30,8 @@ public struct DeviceManifest: Hashable, Sendable {
     /// Once the manifest is sealed there is no way to compare "what it says"
     /// without decrypting, so a timestamp nobody reads would have re-uploaded the
     /// file every thirty seconds and woken every other Mac for it, undoing #49.
-    /// The file's own modification time answers "when did this Mac last publish"
-    /// more honestly anyway.
+    /// "When did this Mac last sync" is answered by its heartbeat file instead
+    /// (#71), which changes at most once an hour.
     public init(device: DeviceID, deviceName: String, entries: [Entry]) {
         self.device = device
         self.deviceName = deviceName

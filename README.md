@@ -23,7 +23,9 @@ on, and it is tracked in [ROADMAP.md](ROADMAP.md).
   container, reports whether it can be read, counts note packages, checks that
   the window-state file parses, flags entries it cannot classify, notices a
   surviving pre-sandbox database, and reports whether Stickies is running and
-  frontmost.
+  frontmost. It also says whether syncing is actually happening: when this Mac
+  last completed a pass, whether passes are failing and since when, and when
+  each other Mac last completed one.
 - **Reading notes** *(built)* — `stickiesctl list` shows every note with its
   size, screen position, colour, z-order, floating and translucency flags, and
   first line of text. Anything in the container that could not be read is
@@ -126,6 +128,19 @@ StickiesSync doctor
 
 Result: warning
 ```
+
+Once a Mac syncs, doctor adds a line for this Mac's syncing and one per other
+Mac:
+
+```
+  ✔  syncing here                   last pass 1 min ago
+  ✔  peer MacBook-Pro.local         completed a pass within the last hour
+```
+
+Passes that are failing, or none tried for 15 minutes while the agent is
+installed, fail the run. Another Mac that has not completed a pass for a day is a
+warning, never a failure: it may simply be asleep or switched off, and doctor on
+that Mac says which.
 
 Add `--json` for machine-readable output. Warnings do not fail the run; failures
 exit non-zero.

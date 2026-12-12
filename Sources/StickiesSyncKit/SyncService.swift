@@ -59,6 +59,7 @@ public struct SyncService {
     private let reader: StickiesReader
     private let coordinator: ApplyCoordinator
     private let lock: WriterLock
+    private let passRecords: PassRecordStore
     private let now: () -> Date
 
     public init(
@@ -71,6 +72,7 @@ public struct SyncService {
         now: @escaping () -> Date = Date.init
     ) {
         self.home = home
+        self.passRecords = .forHome(home)
         self.lock = lock ?? .forHome(home)
         self.replica = replica
         self.configuredChannel = channel
@@ -116,6 +118,29 @@ public struct SyncService {
         dryRun: Bool = false,
         confirmingLargeChange: Bool = false,
         whileWaiting: ((WriterLock.Holder?) -> Void)? = nil
+    ) throws -> SyncOutcome {
+        // Kept for `doctor` (#71), dry runs aside: they change nothing and
+        // prove nothing about whether syncing works.
+        do {
+            let outcome = try lockedPass(dryRun: dryRun, confirmingLargeChange: confirmingLargeChange, whileWaiting: whileWaiting)
+            if !dryRun {
+                if outcome.published {
+                    passRecords.recordSuccess(at: now(), warnings: outcome.warnings)
+                } else {
+                    passRecords.recordFailure(at: now(), reason: outcome.warnings.last ?? "nothing was published")
+                }
+            }
+            return outcome
+        } catch {
+            if !dryRun { passRecords.recordFailure(at: now(), reason: PassRecordStore.describe(error)) }
+            throw error
+        }
+    }
+
+    private func lockedPass(
+        dryRun: Bool,
+        confirmingLargeChange: Bool,
+        whileWaiting: ((WriterLock.Holder?) -> Void)?
     ) throws -> SyncOutcome {
         try lock.holding(whileWaiting: whileWaiting) {
             // First, before the container is read: an apply a dead process left
@@ -522,6 +547,8 @@ public struct SyncService {
         let records = try replica.localRecords()
         try channel.publish(manifest: try replica.manifest(), records: records)
         outcome.publishedRecords = records.count
+        // After everything else, so it never claims a pass that did not finish.
+        try channel.beat(at: now())
     }
 }
 

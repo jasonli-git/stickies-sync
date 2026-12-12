@@ -115,6 +115,7 @@ keeps an updated Mac talking to one that has not updated yet.
 | 68 | Every read of the sync folder answers one of four things (`FolderRead`): data, absent, downloading, unreadable. A file whose contents a file provider has evicted is recognised by the `SF_DATALESS` flag, a download is requested (`startDownloadingUbiquitousItem`) without waiting, and the file reads as downloading. If this Mac's own publication is downloading or unreadable, the pass records, applies and publishes nothing; a peer's evicted manifest or record is reported and picked up by a later pass | Measured 2026-12-12 on macOS 27.2.1, iCloud Drive, Optimize Mac Storage on: an evicted file is a dataless file, listed under its own name and size, not an `.icloud` placeholder. From a shell started by an app, a read faulted it in (0.9 s for 1 KB). From a `launchd` job with the agent's plist it failed at once with `EDEADLK`, because the system default policy does not materialise dataless files and the plist does not set `MaterializeDatalessFiles` — so the agent, reading with `try?`, saw an evicted record as a note that never arrived and an evicted manifest as a Mac that did not exist. Asked for from a `launchd` job, the file was on disk within half a second — from a binary macOS had allowed to use iCloud Drive files. One it had not was refused at once with `NSFileReadNoPermissionError` (257), and listing the folder from it raised a consent prompt; the file then reads as unreadable with that reason, never as absent. The installed agent holds Full Disk Access (#60), which is expected to cover the request; not yet measured. Supersedes #66's "holds the publish": with only the publish held, an evicted own manifest read as unreadable on every pass under `launchd` and the agent would never have published again, and recording edits while the evidence is away could stamp numbers already spent. Waiting for the evidence never forks on it either: missing is not contrary. In watch mode the folder watcher is expected to start the next pass when a requested file lands; not yet measured, because the watch-mode check ran a fresh build macOS had not allowed. Rejected: `URLUbiquitousItemDownloadingStatusKey`, measured stale (it still said not downloaded after the contents had arrived); letting reads fault files in, through `MaterializeDatalessFiles` or `setiopolicy_np`, which blocks a pass on the network one file at a time, needs every installed agent's plist rewritten, and fails the same way offline |
 | 69 | One process at a time changes a Mac's notes or its sync database: `WriterLock`, an advisory `flock(2)` on `~/Library/Application Support/StickiesSync/writer.lock`. A sync pass takes it inside `SyncService.syncOnce`, dry runs included, and `scan`, `import`, `restore` and each of `watch`'s scans take it in the CLI. A waiter waits up to 30 s, then refuses, naming the holder's command and pid, which the holder writes into the file on acquiring and clears on release. The agent's refusal is a failed pass, reported once (#61) | Every guard `ApplyCoordinator` has works within one process, so a hand-run `import` and the agent could both quit Stickies and write, and a scan could read a container another process was halfway through writing and record it as an edit; stopping the agent first was a procedure, not a guard. `flock` is released by the kernel however the holder ends, so there is no stale lock to clear; 30 s covers a pass's ten-second quit wait and relaunch, and a hung holder is named rather than waited on for ever. Held per pass, never for a `watch`'s lifetime, so a hand-run command waits seconds, not until the agent stops. Rejected: `O_EXCL` pidfiles, which go stale when a process is killed and need a liveness check that races; making the agent the only writer, which would route every hand-run command through it; taking the lock inside `ApplyCoordinator`, which would leave the read and reconcile before an apply unguarded. Read-only commands — `list`, `export`, `history`, `doctor` — do not take it: a report read mid-write is wrong for a moment, never written back |
 | 70 | Every apply writes `apply-in-progress.plist` in Application Support before quitting Stickies — who began it, whether it quit Stickies, and a digest of each package it is writing and each note it is removing — adds the backup's name once taken, and removes it after relaunching, on every path that ends in-process. The next holder of the `WriterLock` (#69) deals with a record it finds before reading the container. Stickies not running and every difference from the backup one the apply was making: the backup is restored, Stickies reopened if that apply quit it, and the pass applies the same notes again. Stickies running, or a note changed some other way: the container is left and the backup named. A dry run only reports. Either way the record is said once and removed; a pass that then fails carries the sentence in its error (`InterruptedThenFailed`), since nothing else will say it | The rollback in `ApplyCoordinator` lives in the process, so a SIGKILL, crash, log-out or power cut between quit and relaunch left a container written partway, an unrestored backup and Stickies quit by nobody on record. Measured in a two-Mac test: eight peer edits interrupted after six packages read on the next pass as six edits made here, which #64 refuses as too large, so sync stops until someone confirms a change they never made. Restoring is safe because every caller integrates into the replica only after `apply` returns, so the replica has taken nothing from the dead apply and the backup is exactly the container it believes in, plus edits Stickies flushed on quitting, which the next reconcile records. Restoring under a running Stickies is not, since it may hold edits made since, and it rewrites the container from memory anyway. A separate file rather than the lock file itself: the lock file is emptied on release, and this must outlive its writer. Rejected: rolling forward from the record, which would need the packages themselves; restoring unconditionally, which can lose an edit made after a relaunch by hand |
+| 71 | Syncing is asserted, not inferred from a quiet log. Every non-dry pass writes `last-pass.plist` in Application Support — the last completed pass, its warnings, the last attempt, and the failing streak if any — rewritten only when that changes or once a minute. Every completed pass then writes a sealed `heartbeat.plist` beside its manifest, holding the hour of the pass. `doctor` judges both (`SyncHealth`): passes failing, or none tried for 15 minutes with an agent installed, is a failure (unless the Mac woke within that time); a peer whose heartbeat is over a day old, or that has none, is a warning; nothing about a peer is a failure | The mini's agent failed every pass from 2026-09-14 to 2026-12-12 and nothing said so anywhere a person looks; once #61 made the log quiet, a quiet log meant nothing either way. The manifest cannot carry the time: #49 keeps it byte-identical while nothing changes, and an idle, healthy Mac would look exactly like a dead one by its manifest's age. A separate file keeps the manifest stable, and sealing is deterministic (#56), so rounding to the hour makes it byte-identical within the hour: one upload an hour per Mac, and one wake-up for each other Mac. Sealed and bound to its Mac like everything else, so it cannot be moved into another subtree to vouch for it. 15 minutes clears the ten-minute ceiling of a failing agent's backoff. A peer is never a failure: a laptop switched off for a weekend is not broken, and only it knows whether it is. Rejected: the manifest file's modification time, which an idle Mac never moves and a file provider may not carry; a timestamp in the manifest, which undoes #49 |
 
 ## Module Layout
 
@@ -124,6 +125,7 @@ Sources/
     StickyID.swift           Note identity; package-filename conversion.
     StickiesDirectory.swift  Path arithmetic over a container root; entry classification.
     PlistValue.swift         Typed property-list value (#21).
+    PlistValue+Canonical.swift  A deterministic byte encoding, for hashing.
     GeometryString.swift     Strict {{x, y}, {w, h}} and {w, h} parsing (#18).
     StickyWindowState.swift  One .SavedStickiesState entry: geometry, flags, palette (#14, #15).
     SavedStickiesState.swift The state document: parse, look up, serialize (#16).
@@ -151,6 +153,7 @@ Sources/
     NoteDigest.swift         Separate content and window-state digests (#31).
     VersionVector.swift      Per-note causality; ordering without clocks (#4).
     Replica.swift            Reconciles notes against belief; history, tombstones, integration.
+    HostIdentity.swift       A stable, hashed identifier for the Mac a replica runs on (#67).
     SyncRecord.swift         One note version as it travels.
     DeviceManifest.swift     What a Mac claims to hold, without the content.
     SyncTransport.swift      The transport seam, carrying bytes, and FolderTransport (#6, #55).
@@ -162,10 +165,15 @@ Sources/
   StickiesSyncKit/        Composition root: the only place store and engine meet (#41).
     SyncConfiguration.swift  Persisted sync-folder setting.
     SyncService.swift        One pass: read, reconcile, pull, apply, integrate, publish.
+    PassReporter.swift       Which passes, warnings and failures are worth logging (#61).
+    RetryBackoff.swift       Spacing out passes while they keep failing (#61).
+    LogBound.swift           Keeps the agent's log under 5 MB, one generation back (#62).
+    PassRecord.swift         This Mac's last pass, kept for doctor (#71).
+    SyncHealth.swift         Judges whether this Mac and each peer are syncing (#71).
   stickiesctl/            CLI. Presentation only — no logic worth testing lives here.
     StickiesCTL.swift        Command tree.
     CLISupport.swift         Shared --home option, table rendering, stderr reporting.
-    DoctorCommand.swift      Text and JSON rendering of a ContainerReport.
+    DoctorCommand.swift      Text and JSON rendering of a ContainerReport and SyncHealth.
     ListCommand.swift        One row per note.
     ExportCommand.swift      Writes a NoteArchive.
     ImportCommand.swift      Applies a NoteArchive; --replace and --dry-run.
@@ -476,6 +484,7 @@ to resolve anything (#6):
 
 ```
 <sync folder>/devices/<device-id>/manifest.plist          sealed
+<sync folder>/devices/<device-id>/heartbeat.plist         sealed; the hour of its last pass (#71)
 <sync folder>/devices/<device-id>/records/<name>.rec      sealed
 <sync folder>/pairing/<device-id>/request.plist           not sealed; carries no secret
 <sync folder>/pairing/<device-id>/grants/<device-id>.plist   the vault key, wrapped
@@ -626,7 +635,8 @@ the exchange is arithmetic an attacker can also do.
   out recurring — it only shows the agent starts correctly. If it does recur the
   agent keeps running and keeps failing, and the per-pass errors in
   `~/Library/Logs/StickiesSync.log` are the only thing that will say so. Silence
-  in that log is not proof of syncing; the absence of errors is. A second loss of
+  in that log is not proof of syncing; the absence of errors is — which is why
+  `doctor` now asserts it instead (#71), on demand. A second loss of
   access, on the mini, had a cause: the upgrade to macOS 27 on 2026-09-14 (#60).
   It went unnoticed until 2026-12-12 — exactly the consequence described here —
   while the agent logged the same error every thirty seconds. The laptop's
@@ -726,6 +736,13 @@ the exchange is arithmetic an attacker can also do.
   and the only signal is one warning per pass in the log. That is the intended
   direction to fail in, but it does mean silence in the log is what tells you a
   note is healthy, not the note's presence in the folder.
+- **`doctor` asserts syncing only when someone runs it.** #71 makes "is this
+  Mac syncing, and are the others" a question with an answer, but nothing asks
+  it unprompted; a Mac whose agent stops is still silent until a person runs
+  `doctor` on it or on a peer. How a failing agent should reach a human is
+  parked in [TODO.md](TODO.md). A peer's heartbeat is to the hour, so "within
+  the last hour" is as fine as it gets, and a peer on a version before #71 has
+  none at all and is reported as such until it is upgraded.
 - **The writer lock is advisory, and binds only this tool.** #69 keeps
   `stickiesctl` processes from overlapping; nothing stops another program, or a
   person in Finder, from changing the container mid-pass, and Stickies itself is

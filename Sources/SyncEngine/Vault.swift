@@ -26,6 +26,7 @@ public struct Vault: Sendable {
         case manifest = "StickiesSync manifest v1"
         case name = "StickiesSync record name v1"
         case nonce = "StickiesSync nonce v1"
+        case heartbeat = "StickiesSync heartbeat v1"
     }
 
     public enum VaultError: Error, Equatable, CustomStringConvertible {
@@ -135,6 +136,31 @@ public struct Vault: Sendable {
         try DeviceManifest(
             data: try open(data, purpose: .manifest, context: context(device: device, name: "manifest"))
         )
+    }
+
+    /// When a Mac last completed a pass, to the hour (#71). Deterministic like
+    /// everything sealed here, so the same hour seals to the same bytes and the
+    /// file is rewritten once an hour at most.
+    public func seal(heartbeat: Date, publishedBy device: DeviceID) throws -> Data {
+        try seal(
+            try PropertyListSerialization.data(
+                fromPropertyList: PlistValue.dictionary(["At": .integer(Int(heartbeat.timeIntervalSince1970))]).propertyList,
+                format: .xml,
+                options: 0
+            ),
+            purpose: .heartbeat,
+            context: context(device: device, name: "heartbeat")
+        )
+    }
+
+    public func open(heartbeat data: Data, publishedBy device: DeviceID) throws -> Date {
+        let plaintext = try open(data, purpose: .heartbeat, context: context(device: device, name: "heartbeat"))
+        guard let object = try? PropertyListSerialization.propertyList(from: plaintext, format: nil),
+              let seconds = (try? PlistValue(propertyList: object))?.dictionaryValue?["At"]?.intValue
+        else {
+            throw VaultError.malformed("heartbeat has no time")
+        }
+        return Date(timeIntervalSince1970: TimeInterval(seconds))
     }
 
     /// What the ciphertext is bound to: the format, the vault, the Mac that

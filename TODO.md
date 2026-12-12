@@ -7,9 +7,9 @@ Working list for the current milestone. Longer-horizon items live in
 
 Milestone 8 — Trustworthy unattended — on `milestone/m8-trustworthy-unattended`,
 started 2026-12-12. Deliverable: nothing in [ROADMAP.md](ROADMAP.md)'s Milestone 8
-list can lose a note or fail without saying so; it gates 1.0.0. Current task: the
-first unchecked item below. Resume by reading its line and the Milestone 8 entry
-it points to.
+list can lose a note or fail without saying so; it gates 1.0.0. Every task below is
+done (2026-12-12); what remains is the milestone's completion pass — CHANGELOG,
+ROADMAP status, the spec drift check — and its PR.
 
 ## Open
 
@@ -93,7 +93,11 @@ italics; it is not repeated here.
       was written under (#73); also a read-only container no longer reports a
       failed restore. Syncthing and the real app's quit and relaunch stay
       untested. 11 tests, 339 in total.
-- [ ] **A recovery section in README** (#59) (*Write down what to do…*).
+- [x] **A recovery section in README** (#59) (*Write down what to do…*). Done
+      2026-12-12: README's *When something goes wrong*, covering each refusal in
+      the order a person meets them. Writing it found the large-change remedy
+      unsafe one note at a time; `restore --all` replaces it (#74). 3 tests, 342
+      in total.
 
 ### Other
 

@@ -124,9 +124,9 @@ extension Replica.ReconcileRefusal {
                 + "such as the Full Disk Access macOS 27 requires."
         case .changeTooLarge:
             "If you made these changes yourself, run `stickiesctl \(command) --confirm-large-change` once "
-                + "to record them. If the container was restored or replaced, put back what you expect "
-                + "first — `stickiesctl history <id>` shows what each note held, and `restore` puts a "
-                + "version back."
+                + "to record them. If the container was restored or replaced, run "
+                + "`stickiesctl restore --all --dry-run`, then without --dry-run, to put every note back "
+                + "as this Mac last synced it. Do not restore the notes one at a time."
         }
     }
 }

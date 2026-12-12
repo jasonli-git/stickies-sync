@@ -310,6 +310,94 @@ before an OS upgrade is not re-checked: after one, check that the latest
 StickiesSync cannot be sandboxed or shipped through the Mac App Store, because the
 sandbox forbids reading another application's container regardless of TCC.
 
+## When something goes wrong
+
+Start with `stickiesctl doctor` on the Mac that looks wrong. It says whether this
+Mac can read Stickies, whether its passes are succeeding, and when each other Mac
+last completed one. Then find what you see below. Your notes live in Stickies on
+every Mac that syncs, so none of these remedies has to rescue them from the sync
+folder.
+
+**Notes stopped arriving, and doctor says this Mac is not syncing.** Run
+`stickiesctl agent status`, then read the end of `~/Library/Logs/StickiesSync.log`,
+which says why the last pass failed. The usual causes:
+
+- *Full Disk Access is missing,* commonly after a macOS upgrade: the log's latest
+  `container:` line does not say `readable`. Grant it again to the installed
+  `stickiesctl` in System Settings → Privacy & Security.
+- *The agent runs an old binary:* reinstall it with the command under **Update
+  every Mac together** above.
+- *A held-back change:* see the next item. The agent keeps holding it until you
+  answer.
+
+**The log or a command says a change was held back.** It names every note at
+stake. Decide which of three things happened:
+
+- *You really did delete or rewrite those notes.* Run
+  `stickiesctl sync --confirm-large-change` once.
+- *The container was restored from Time Machine, or replaced.* Put every note
+  back as this Mac last synced it, in one step:
+
+  ```bash
+  stickiesctl restore --all --dry-run
+  stickiesctl restore --all
+  ```
+
+  Do not restore the notes one at a time with `restore <sticky-id>`. A change is
+  held back only while it touches more than half your notes, so once the ones
+  not yet put back are fewer than half, the next pass sends their older text to
+  every Mac as an edit. Notes made since the restore are left alone.
+- *The container reads as empty.* That is a permission far more often than a
+  deletion; `doctor` says which.
+
+**A pink note appeared next to one of yours.** It is a conflict copy: the same
+note was edited on two Macs before either synced, and both versions are kept.
+The copy is marked by colour and a small offset, never by changing its text.
+Keep the version you want, and delete the other on any Mac; the deletion syncs.
+Many copies at once usually follow a sync database that was restored or copied,
+which keeps both versions of every note changed on both sides of it rather than
+choosing.
+
+**Another Mac's notes do not arrive, but this Mac is syncing.** Run
+`stickiesctl vault status`, which lists every other Mac and whether its records
+open:
+
+- *`CANNOT OPEN … sealed under vault …` or `… could not be opened`:* that Mac
+  holds a different vault key. Pair it again, as under **Nothing syncs until the
+  Mac has a vault key** above.
+- *`CANNOT OPEN … newer than the supported version`:* this Mac's StickiesSync is
+  behind. Update it.
+- *`CANNOT READ`:* the file is there but this Mac cannot read it, which is
+  usually a permission, such as Full Disk Access.
+- *`not downloaded to this Mac yet`:* iCloud Drive has not fetched those files;
+  the next passes use them once it has.
+
+If every Mac's line looks fine, run `stickiesctl doctor` on the quiet Mac itself.
+
+**A command says it is waiting for another process.** The agent is mid-pass, so
+let it finish. If the command gives up after 30 seconds, it names the process. If
+that process is hung, stop it, and the command can run.
+
+**A pass says an earlier write to Stickies was interrupted.** If Stickies stayed
+closed since, the pass already put your notes back and synced. Otherwise it
+names a backup. Backups are full copies of the Stickies container in
+`~/Library/Application Support/StickiesSync/Backups/`, one per write, named by
+the UTC time it began, and the newest 10 are kept. Each note in one is an `.rtfd`
+file that TextEdit opens, so you can copy text out by hand. For one note's
+earlier text, `stickiesctl history <sticky-id>` and
+`stickiesctl restore <sticky-id> --version <seq>` are simpler.
+
+**Setting up a Mac again from nothing.** Follow **Setup** and the pairing steps
+above, and approve it from a Mac that still syncs. The new Mac takes in every
+note. Anything already in its Stickies is kept and synced too. Restoring the Mac
+from a backup or with Migration Assistant also copies the sync database, and
+the first pass notices and carries on as a new device, keeping both versions
+wherever they differ.
+
+**No Mac holds the vault key any more.** Nothing can read the sync folder, but
+your notes are unaffected. On one Mac, run `stickiesctl vault reset --force`,
+then pair every other Mac with it again.
+
 ## Status
 
 v0.6.1 — the v1 scope is complete, and 1.0.0 is deliberately not released yet.

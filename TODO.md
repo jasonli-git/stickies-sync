@@ -40,9 +40,17 @@ italics; it is not repeated here.
       (#64): more than half the live notes and at least 5, counting text rewrites
       and deletions; the threshold was the user's call. `--accept-empty` became
       `--confirm-large-change`, which answers both refusals. 10 tests, 268 in total.
-- [ ] **Survive the loss or rollback of the replica** — an incarnation in the
+- [x] **Survive the loss or rollback of the replica** — an incarnation in the
       manifest, and a published high-water mark a database restore cannot rewind
-      (*Survive the loss…*).
+      (*Survive the loss…*). Done 2026-12-12 (#65–#67), as the user approved: the
+      sync folder is the high-water mark, and no incarnation was needed. Identical
+      content merges without a copy; each pass reads back its own publication,
+      catches up where the container matches it and forks where it cannot; a
+      replica opened on another Mac forks. No folder-format change. 14 tests, 282
+      in total.
+      Note: an own manifest that exists and will not read holds the publish
+      (#66), but one that reads as *absent* is taken as never published — task 6
+      must make sure an evicted own manifest is never read as absent.
 - [ ] **Tell an evicted iCloud file from a missing one** (*Tell an evicted…*).
 - [ ] **Lock the container between processes** (*Lock the container…*).
 - [ ] **Notice an interrupted apply** — a sentinel sharing the lock (*Notice an

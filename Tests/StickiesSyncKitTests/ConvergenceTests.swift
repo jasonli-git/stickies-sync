@@ -825,4 +825,261 @@ struct ConvergenceTests {
             #expect(try b.texts().allSatisfy { $0.hasPrefix("New") })
         }
     }
+
+    // MARK: - A replica lost, restored or moved
+
+    private let lostNote = "B0000000-0000-0000-0000-000000000001"
+
+    private func replicaFiles(of home: URL) -> [URL] {
+        let database = ContainerLocator.applicationSupportDirectory(homeDirectory: home)
+            .appending(path: "replica.sqlite3", directoryHint: .notDirectory)
+            .path(percentEncoded: false)
+        return ["", "-wal", "-shm"].map { URL(filePath: database + $0) }
+    }
+
+    /// The same Mac, opening its replica afresh — after whatever was done to
+    /// the file underneath it.
+    private func reopen(_ mac: SimulatedMac, in folder: URL) throws -> SimulatedMac {
+        try SimulatedMac(
+            name: mac.name,
+            root: folder.deletingLastPathComponent(),
+            syncFolder: folder,
+            vault: mac.vault,
+            clock: mac.clock
+        )
+    }
+
+    private func backUpReplica(of mac: SimulatedMac, to backup: URL) throws {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: backup, withIntermediateDirectories: true)
+        for file in replicaFiles(of: mac.home) where fileManager.fileExists(atPath: file.path(percentEncoded: false)) {
+            try fileManager.copyItem(at: file, to: backup.appending(path: file.lastPathComponent))
+        }
+    }
+
+    private func restoreReplica(of mac: SimulatedMac, from backup: URL) throws {
+        let fileManager = FileManager.default
+        for file in replicaFiles(of: mac.home) { try? fileManager.removeItem(at: file) }
+        for file in try fileManager.contentsOfDirectory(at: backup, includingPropertiesForKeys: nil) {
+            try fileManager.copyItem(
+                at: file,
+                to: replicaFiles(of: mac.home)[0].deletingLastPathComponent()
+                    .appending(path: file.lastPathComponent)
+            )
+        }
+    }
+
+    @Test("A deleted replica comes back as a new device without duplicating a single note")
+    func lostReplicaDoesNotDuplicate() throws {
+        try SimulatedMac.pair { a, b, folder in
+            let ids = (1...3).map { "B0000000-0000-0000-0000-00000000000\($0)" }
+            for id in ids { try a.writeNote(id, text: "Note \(id.suffix(1))") }
+            try settle(a, b)
+
+            for file in replicaFiles(of: a.home) { try? FileManager.default.removeItem(at: file) }
+            let reborn = try reopen(a, in: folder)
+            reborn.clock.advance()
+            try settle(reborn, b)
+
+            // Measured before the fix: three notes became six, on both Macs.
+            #expect(reborn.replica.deviceID != a.replica.deviceID)
+            #expect(try reborn.texts().sorted() == ["Note 1", "Note 2", "Note 3"])
+            #expect(try b.texts().sorted() == ["Note 1", "Note 2", "Note 3"])
+        }
+    }
+
+    @Test("A restored replica whose notes are untouched catches up and keeps its identifier")
+    func restoredReplicaCatchesUpSilently() throws {
+        try SimulatedMac.pair { a, b, folder in
+            let backup = folder.deletingLastPathComponent().appending(path: "backup", directoryHint: .isDirectory)
+            try a.writeNote(lostNote, text: "v0")
+            try settle(a, b)
+            try backUpReplica(of: a, to: backup)
+            for version in 1...2 {
+                a.clock.advance()
+                try a.writeNote(lostNote, text: "v\(version)")
+                _ = try a.sync()
+            }
+            try settle(a, b)
+
+            try restoreReplica(of: a, from: backup)
+            let restored = try reopen(a, in: folder)
+            restored.clock.advance()
+            let outcome = try restored.sync()
+
+            #expect(outcome.fork == nil)
+            #expect(outcome.caughtUp == [try #require(StickyID(rawValue: lostNote))])
+            #expect(outcome.localChanges.isEmpty && outcome.conflicts.isEmpty)
+            #expect(restored.replica.deviceID == a.replica.deviceID)
+
+            // And it goes on syncing: the next edit is numbered past what it
+            // had already published, so the other Mac takes it.
+            restored.clock.advance()
+            try restored.writeNote(lostNote, text: "After the restore")
+            try settle(restored, b)
+            #expect(try b.texts() == ["After the restore"])
+        }
+    }
+
+    @Test("A caught-up version outranks the older ones the restored replica still holds")
+    func caughtUpVersionIsNewest() throws {
+        try SimulatedMac.pair { a, b, folder in
+            let backup = folder.deletingLastPathComponent().appending(path: "backup", directoryHint: .isDirectory)
+            // Within one second, on purpose: a published record's time travels
+            // as an XML property-list date, which keeps whole seconds only.
+            // Found end to end: stamped with that time, the caught-up version
+            // sorted below the older one, and the older text was republished
+            // under the newer vector.
+            a.clock.set(Date(timeIntervalSince1970: 1_770_000_000.6))
+            try a.writeNote(lostNote, text: "v0")
+            _ = try a.sync()
+            try backUpReplica(of: a, to: backup)
+            a.clock.set(Date(timeIntervalSince1970: 1_770_000_000.8))
+            try a.writeNote(lostNote, text: "v1")
+            _ = try a.sync()
+
+            try restoreReplica(of: a, from: backup)
+            let restored = try reopen(a, in: folder)
+            restored.clock.set(Date(timeIntervalSince1970: 1_770_000_000.9))
+            #expect(try restored.sync().caughtUp.count == 1)
+
+            let id = try #require(StickyID(rawValue: lostNote))
+            let newest = try #require(try restored.replica.newestRecoverableVersion(of: id)?.note)
+            #expect(newest.package.files == (try restored.notes().first?.package.files))
+            _ = try b.sync()
+            #expect(try b.texts() == ["v1"])
+        }
+    }
+
+    @Test(
+        "An edit made after a replica restore reaches the other Mac, and nothing is lost",
+        arguments: [1, 2]
+    )
+    func editAfterRestoreSurvives(versionsBehind: Int) throws {
+        try SimulatedMac.pair { a, b, folder in
+            let backup = folder.deletingLastPathComponent().appending(path: "backup", directoryHint: .isDirectory)
+            try a.writeNote(lostNote, text: "v0")
+            try settle(a, b)
+            try backUpReplica(of: a, to: backup)
+            for version in 1...versionsBehind {
+                a.clock.advance()
+                try a.writeNote(lostNote, text: "v\(version)")
+                _ = try a.sync()
+            }
+            try settle(a, b)
+
+            try restoreReplica(of: a, from: backup)
+            let restored = try reopen(a, in: folder)
+            restored.clock.advance()
+            try restored.writeNote(lostNote, text: "Latest")
+            let first = try restored.sync()
+            try settle(restored, b)
+
+            // Measured before the fix: one version behind, "Latest" stayed on
+            // this Mac only; two behind, this Mac's own older publication came
+            // back and overwrote it. No Mac can tell whether "Latest" was
+            // written on top of the restored text or the published one, so
+            // both are kept.
+            #expect(first.fork?.reason == .behindItsPublication)
+            #expect(try b.texts().contains("Latest"))
+            #expect(try b.texts().contains("v\(versionsBehind)"))
+            #expect(try Set(restored.texts()) == Set(b.texts()))
+        }
+    }
+
+    @Test(
+        "A whole-disk restore takes back the versions only this Mac had published",
+        arguments: [false, true]
+    )
+    func wholeDiskRestoreRecovers(peerSawThem: Bool) throws {
+        try SimulatedMac.pair { a, b, folder in
+            let fileManager = FileManager.default
+            let backup = folder.deletingLastPathComponent().appending(path: "backup-home", directoryHint: .isDirectory)
+            try a.writeNote(lostNote, text: "v0")
+            try settle(a, b)
+            try fileManager.copyItem(at: a.home, to: backup)
+            for version in 1...2 {
+                a.clock.advance()
+                try a.writeNote(lostNote, text: "v\(version)")
+                _ = try a.sync()
+            }
+            if peerSawThem { _ = try b.sync() }
+
+            try fileManager.removeItem(at: a.home)
+            try fileManager.copyItem(at: backup, to: a.home)
+            let restored = try reopen(a, in: folder)
+            restored.clock.advance()
+            let first = try restored.sync()
+            try settle(restored, b)
+
+            // Measured before the fix, with the other Mac offline: v1 and v2
+            // were gone from every Mac, because this Mac ignored its own
+            // publication and then wrote over it.
+            #expect(try restored.texts() == ["v2"])
+            #expect(try b.texts() == ["v2"])
+            // Its own past is not another Mac.
+            #expect(first.peerNames == ["mac-b"])
+        }
+    }
+
+    @Test("A replica copied to another Mac forks, and both Macs go on syncing")
+    func copiedReplicaForks() throws {
+        try SimulatedMac.pair { a, b, folder in
+            let root = folder.deletingLastPathComponent()
+            try a.writeNote(lostNote, text: "Before the move")
+            try settle(a, b)
+
+            // Migration Assistant: the whole home, replica included, on new
+            // hardware — while the old Mac carries on.
+            try FileManager.default.copyItem(at: a.home, to: root.appending(path: "mac-c", directoryHint: .isDirectory))
+            let c = try SimulatedMac(
+                name: "mac-c", root: root, syncFolder: folder, vault: a.vault, clock: a.clock, host: "new-hardware"
+            )
+            #expect(c.replica.deviceID != a.replica.deviceID)
+
+            c.clock.advance()
+            try c.writeNote(lostNote, text: "Edited on the new Mac")
+            let first = try c.sync()
+            #expect(first.fork?.reason == .openedOnAnotherMac)
+            #expect(Set(first.peerNames) == ["mac-a", "mac-b"])
+            for _ in 0..<3 { _ = try a.sync(); _ = try b.sync(); _ = try c.sync() }
+            #expect(try a.texts() == ["Edited on the new Mac"])
+            #expect(try b.texts() == ["Edited on the new Mac"])
+
+            a.clock.advance()
+            try a.writeNote(lostNote, text: "Edited on the old Mac")
+            for _ in 0..<3 { _ = try a.sync(); _ = try b.sync(); _ = try c.sync() }
+            #expect(try c.texts() == ["Edited on the old Mac"])
+            #expect(try b.texts() == ["Edited on the old Mac"])
+        }
+    }
+
+    @Test("A Mac that cannot read back its own publication does not publish over it")
+    func unreadableOwnPublicationIsNotOverwritten() throws {
+        try SimulatedMac.pair { a, b, folder in
+            try a.writeNote(lostNote, text: "Published")
+            try settle(a, b)
+
+            let manifest = folder.appending(path: "devices/\(a.replica.deviceID.rawValue)/manifest.plist")
+            let before = try Data(contentsOf: manifest)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: manifest.path(percentEncoded: false))
+            defer {
+                try? FileManager.default.setAttributes(
+                    [.posixPermissions: 0o644], ofItemAtPath: manifest.path(percentEncoded: false)
+                )
+            }
+
+            a.clock.advance()
+            try a.writeNote(lostNote, text: "Edited")
+            let held = try a.sync()
+            #expect(!held.published)
+            #expect(held.warnings.contains { $0.hasPrefix("cannot read back what this Mac last published") })
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifest.path(percentEncoded: false))
+            #expect(try Data(contentsOf: manifest) == before)
+            #expect(try a.sync().published)
+            _ = try b.sync()
+            #expect(try b.texts() == ["Edited"])
+        }
+    }
 }

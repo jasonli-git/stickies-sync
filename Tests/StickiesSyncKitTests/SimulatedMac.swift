@@ -61,7 +61,8 @@ final class SimulatedMac {
         root: URL,
         syncFolder: URL,
         vault: Vault,
-        clock: TestClock = TestClock()
+        clock: TestClock = TestClock(),
+        host: String? = "simulated-host"
     ) throws {
         self.name = name
         self.home = root.appending(path: name, directoryHint: .isDirectory)
@@ -76,6 +77,7 @@ final class SimulatedMac {
             at: ContainerLocator.applicationSupportDirectory(homeDirectory: home)
                 .appending(path: "replica.sqlite3", directoryHint: .notDirectory),
             deviceName: name,
+            host: host,
             now: clock.now
         )
         self.transport = FolderTransport(root: syncFolder, device: replica.deviceID)

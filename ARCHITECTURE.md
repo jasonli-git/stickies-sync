@@ -109,6 +109,9 @@ keeps an updated Mac talking to one that has not updated yet.
 | 62 | The agent bounds its own log: past 5 MB it copies `StickiesSync.log` to `StickiesSync.log.1`, replacing any older copy, and truncates the original in place (`LogBound`) | `launchd` opens the log once, with `O_APPEND`, as the job's stdout and stderr, and those descriptors outlive any rename. Truncation keeps the file and so keeps the descriptor, and `O_APPEND` puts the next write at offset zero. A test holds that property directly, and it is what restored the real 131 MB log by hand on 2026-12-12. The bound applies only when the process's stdout is the same file as the agent's log, compared by device and inode, so a terminal run or a redirect the user chose is never truncated. It is checked before the banner, so a log an older agent left oversized is set aside on the first start, and after every pass that wrote something. If bounding fails it says so once and stops trying. Rejected: a `newsyslog.d` drop-in, which needs root and rotates by renaming, leaving the agent writing into the renamed file until it restarts; renaming from inside the agent, which fails the same way; and more than one previous generation, since a log that only speaks when something happens takes months to fill 5 MB |
 | 63 | `Replica.reconcile` refuses a container that reads as wholly empty — no notes read and none present-but-unreadable — while the replica holds live notes (`ReconcileRefusal.containerReadAsEmpty`); a person confirms a real emptying once with `sync --confirm-large-change` or `scan --confirm-large-change` | #53 stopped one unreadable note being recorded as deleted; nothing stopped all of them. A read that *succeeds* and returns nothing would record every note as deleted, and the next publish would have every peer delete them. The refusal is a thrown error, so the agent reports it as a failed pass — once, with backoff and a recovery line (#61) — and nothing is recorded, applied or published. It sits in `reconcile` rather than `SyncService` because `scan` records deletions too, and the next `sync` publishes whatever was recorded. `--confirm-large-change` cannot be combined with `--watch`: an agent holding it would accept every future empty read, which is the case being refused. The cost falls on a user who deletes their last note, who now has to confirm it once. Rejected: treating a present, valid, empty `.SavedStickiesState` as proof of a deliberate emptying, since Stickies' own migration or a reset could write one and principle 3 says do not write when in doubt; accepting after a run of empty reads, since a container gated for good is exactly that run; and refusing only above a share of notes, which is the next Milestone 8 item and needs a threshold this guard does not |
 | 64 | `Replica.reconcile` refuses a pass that would rewrite the text of, or delete, more than half the live notes it began with, and at least `largeChangeMinimum` (5) of them (`ReconcileRefusal.changeTooLarge`). The one confirmation, `--confirm-large-change`, answers this and #63 | A Time Machine restore of the container does not read as empty: it reads as an edit to every note, and publishing it puts older text over newer on every Mac. The share and the minimum were the user's call (2026-12-12): five keeps a person editing three of four notes from ever being stopped. The whole pass is computed and the transaction rolled back, so the refusal names every note at stake and records none of it. Only text counts, read through a `readingText` reader the caller supplies, because the engine cannot parse RTF without AppKit; Stickies re-saving a note it was handed changes bytes and not text (one note, 400 to 392 bytes, 2026-12-12), and a batch of those after a first pairing would otherwise look like a restore. With no reader any byte change counts, which refuses more and never less. Additions and reappearances do not count, since neither overwrites anything on another Mac; appearance changes do not either. One confirmation, not two: an emptied container is also more than half deleted, so separate flags could never be satisfied together, and #63's `--accept-empty` was renamed before it shipped. The cost is that a batch of real edits between passes — most notes edited while the agent was stopped — needs confirming once. Rejected: weighting by note size or age, which would need a model of what matters; and reading timestamps to tell a restore from an edit, which principle 4 rules out |
+| 65 | Concurrent versions with byte-identical content merge their vectors and make no copy; if only their colour differs, the later side's colour is kept (`MergeDecision.resolveConcurrent`) | Nothing is lost by keeping one of two identical texts, and a copy of a note beside itself is noise the user has to clean up. Measured 2026-12-12: a Mac whose replica was deleted comes back as a new device, stamps every note as its own, and before this three notes became six on both Macs. Both Macs compare the same bytes and break a colour tie with the same `isLater`, so the rule is as deterministic as the rest of the merge. Content is compared by `NoteDigest.content` (package bytes), not by text: the engine cannot parse RTF, and identical text in different bytes still becomes a copy, which is the safe side |
+| 66 | Every pass reads back this Mac's own last publication before `reconcile` stamps anything. A note the publication is ahead on is taken back into the replica where the container holds exactly what was published; where it does not and this Mac's own counter is involved, the replica forks to a new `DeviceID` (`Replica.fork(because: .behindItsPublication)`) and its old subtree is read like another Mac's. A publication that exists and cannot be read holds the publish for that pass | Supersedes the roadmap's sketch of an incarnation value plus a high-water mark stored outside the database: the sync folder already is that store, since a replica restore cannot reach it, and comparing per note needs no new field. Measured before the fix: a replica restored one version behind kept the next edit on this Mac only; two or more behind, its own older publication overwrote the edit; a whole-disk restore with the other Mac offline lost every version only this Mac had published, because `peerManifests` excludes this Mac and the next publish wrote over them. Catching up covers the common case (database restored, notes untouched) with no trace; where container and publication disagree, nothing can say which is newer — the container may have been restored with the replica, or edited since — so the replica stops extending a history it has partly forgotten and the ordinary merge decides: newer versions come back, a note changed on both sides keeps both. Caught-up versions are stamped with this Mac's clock, as every adopted version is; the record's own time travels as an XML plist date at whole-second precision, and found end to end, an older version recorded in the same second then outranked it and was republished under the newer vector. A publication sealed under another key (`vault rotate`) is simply replaced. No change to the shared folder's format, so an older build on another Mac keeps working. Rejected: recovering a deleted replica's old identifier by publishing a hardware fingerprint and searching for it — more machinery to save one stale subtree, and it turns a clean new device into the ambiguous catch-up case |
+| 67 | A replica records a digest of the Mac's hardware UUID (`HostIdentity`, via `gethostuuid`); opened on a different Mac it forks before anything is stamped (`.openedOnAnotherMac`). Replicas from before this adopt the first Mac that opens them | Migration Assistant, a cloned disk, or a home folder restored onto new hardware copies `replica.sqlite3` with its `DeviceID`, and if the old Mac carries on, two Macs issue sequence numbers for one device — the failure vectors cannot survive, and #66's catch-up would make it worse by taking one Mac's publication as the other's memory. Digested because the replica is a file people attach to bug reports. Former identifiers are kept with their reason in `former_identities`: after a restore the old subtree is this Mac's own past and is not named as a peer, after a copy it is the original Mac, alive and syncing — which Milestone 10's `forget-device` needs to tell apart |
 
 ## Module Layout
 
@@ -398,20 +401,24 @@ foreign keys on. Disposable in the sense that deleting it loses sync history and
 version history but never a note — the notes live in Stickies.
 
 ```sql
-device           (singleton, device_id, name)              -- one row, ever
-notes            (sticky_id PK, content_hash, state_hash,
-                  is_deleted, updated_at)
-version_vectors  (sticky_id, device_id, seq)               -- PK (sticky_id, device_id)
-note_versions    (sticky_id, device_id, seq, archive,
-                  is_deletion, recorded_at)                -- PK (sticky_id, device_id, seq)
+device             (singleton, device_id, name, host)      -- one row, ever
+former_identities  (device_id PK, reason, retired_at)      -- #66, #67
+notes              (sticky_id PK, content_hash, appearance_hash, geometry_hash,
+                    is_deleted, updated_at, origin_device)
+version_vectors    (sticky_id, device_id, seq)             -- PK (sticky_id, device_id)
+note_versions      (sticky_id, device_id, seq, archive,
+                    is_deletion, recorded_at)              -- PK (sticky_id, device_id, seq)
 ```
 
 Key properties the schema encodes:
 
 - **Content and appearance are hashed separately** (#31), which is what makes
   "this note only moved" expressible at all.
-- **`device_id` is written once and never rewritten.** Every version vector in
-  the history refers to it, so regenerating it would orphan the lot.
+- **`device_id` changes only by forking** (#66, #67). A fork keeps every vector:
+  the old identifier stays in them as one more foreign device, so what was
+  published under it orders exactly as before, and it is recorded in
+  `former_identities` with the reason. Regenerating it any other way would
+  orphan the history.
 - **Vectors and versions cascade from `notes`**, so a note cannot leave history
   or counters behind.
 - **`archive` is NULL exactly for a deletion** (#36). Recovery walks back to the
@@ -502,6 +509,7 @@ never leaves the replica claiming notes that were never written.
 | Equal, or local descends remote | Nothing |
 | Local is an ancestor | Adopt; the note takes the remote vector |
 | Concurrent, one side a deletion | The edit wins, no copy (#40) |
+| Concurrent, identical content | Merged vector, no copy; if only the colour differs, the later side's (#65) |
 | Concurrent, both have content | Later writer keeps the identifier; the loser becomes a conflict copy (#37, #38, #39) |
 
 Whatever is adopted keeps *this* Mac's window placement (#44, #46). Only a note
@@ -719,26 +727,25 @@ the exchange is arithmetic an attacker can also do.
 - **The FSEvents tests are the only timing-dependent tests in the suite.** They
   wait on a semaphore with a ten-second deadline rather than sleeping, but they
   do depend on a real system service delivering events.
-- **The version vectors are only as durable as one unreplicated file.** Every
-  counter lives in `replica.sqlite3` under Application Support, and the device row
-  is written once and never rewritten (`Replica.swift:110`) because the whole
-  history refers to it. Delete that file and the next open generates a new
-  `DeviceID`, republishes every note at sequence 1, and — the sticky identifiers
-  being unchanged while the peers still hold the old device's counters — produces
-  a conflict copy for every note on the Mac, plus an abandoned subtree in the
-  folder. Restore it from a backup and the device ID survives while the counters
-  rewind, so this Mac re-issues sequences it has already spent on different
-  content and every peer ignores what it publishes from then on, with no symptom
-  anywhere. Nothing detects either case. The fix — a regenerated incarnation value
-  in the manifest, and a published-sequence high-water mark kept outside the
-  database — is Milestone 8 in [ROADMAP.md](ROADMAP.md).
-- **Nothing tells a wholesale container substitution from a large edit.** A Time
-  Machine restore of the Stickies container, a migration, or a container copied
-  between Macs by hand reconciles as a genuine edit to every note at once, is
-  published, and overwrites newer versions on every other Mac. The
-  empty-container case is the one Milestone 8 names explicitly; this is the same
-  fault with a non-empty read, and the guard that would cover both is a
-  proportion rather than a special case.
+- **A lost or restored replica is survived through the sync folder, and only
+  that.** #66 compares the replica against this Mac's own publication, so it
+  notices nothing if the folder was rolled back along with the database — iCloud
+  Drive's server copy prevents that; a local or network folder restored from the
+  same backup would not. `stickiesctl scan` does not read the folder, so a scan
+  run on a restored replica stamps edits with numbers already spent; the next
+  `sync` catches up over them, but the scan's versions stay in local history
+  under those numbers. A deleted replica still comes back as a new device, with
+  only the current version of each note (#65 keeps that from duplicating
+  anything), and every fork leaves its old subtree in the folder, read on every
+  pass until Milestone 10's `forget-device`. An edit made in the window after a
+  restore is kept as a conflict copy even when it was written on top of the
+  published text: from the container, the two cases look the same.
+- **A wholesale container substitution is caught only by its size.** #64 refuses
+  a pass that would rewrite or delete more than half the notes, at least five,
+  and asks a person; it cannot tell a Time Machine restore from someone who
+  really did edit most of their notes, so the second is asked too. A restore that
+  touches fewer notes than that — one note, or two of ten — reconciles as an
+  ordinary edit and puts older text over newer on every Mac.
 - **An apply interrupted mid-cycle leaves no record of itself.** The backup,
   write, rollback and relaunch sequence in `ApplyCoordinator` is in-process, so a
   SIGKILL, a crash, a log-out or a power cut between the quit and the relaunch

@@ -38,6 +38,15 @@ public protocol SyncTransport: Sendable {
     /// has not landed yet — normal on a folder the underlying syncer is still
     /// copying.
     func record(_ name: RecordName, from device: DeviceID) throws -> Data?
+
+    /// This device's own manifest as it last published it. `nil` when it has
+    /// never published; throws when it is there but cannot be read, which is
+    /// not the same thing and must not be treated as it.
+    func ownManifest() throws -> Data?
+
+    /// The same place, publishing as `device` — what a replica needs after it
+    /// forks to a new identifier.
+    func publishing(as device: DeviceID) -> any SyncTransport
 }
 
 /// A shared directory in which no device ever writes outside its own subtree.
@@ -177,5 +186,15 @@ public struct FolderTransport: SyncTransport {
 
     public func record(_ name: RecordName, from device: DeviceID) throws -> Data? {
         try? Data(contentsOf: recordURL(name, from: device))
+    }
+
+    public func ownManifest() throws -> Data? {
+        let url = manifestURL(for: device)
+        guard fileManager.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
+        return try Data(contentsOf: url)
+    }
+
+    public func publishing(as device: DeviceID) -> any SyncTransport {
+        FolderTransport(root: root, device: device)
     }
 }

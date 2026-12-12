@@ -81,17 +81,60 @@ public final class Replica {
     /// "I broke this note yesterday" without the database growing without bound.
     public static let defaultVersionRetention = 20
 
-    public let deviceID: DeviceID
-    public let deviceName: String
+    /// This replica giving up one device identifier for a new one.
+    public struct Fork: Hashable, Sendable, CustomStringConvertible {
+        public enum Reason: String, Sendable {
+            /// The replica was created on a different Mac: copied by Migration
+            /// Assistant, a cloned disk, or a restore onto new hardware.
+            case openedOnAnotherMac = "opened-on-another-mac"
+            /// This Mac's own publication holds versions the replica does not —
+            /// it was restored from a backup — and at least one note on disk
+            /// cannot be matched to either.
+            case behindItsPublication = "behind-its-publication"
+        }
+
+        public let former: DeviceID
+        public let successor: DeviceID
+        public let reason: Reason
+
+        public var description: String {
+            switch reason {
+            case .openedOnAnotherMac:
+                "this Mac's sync database was made on another Mac — copied by Migration Assistant, "
+                    + "a cloned disk, or a restore onto new hardware. It now syncs as a new device "
+                    + "(\(successor), was \(former)) so the two Macs never claim the same one. "
+                    + "Nothing it held was discarded"
+            case .behindItsPublication:
+                "this Mac's sync database is older than what it last published, so it was restored "
+                    + "from a backup, and some notes on disk match neither. It now syncs as a new "
+                    + "device (\(successor), was \(former)), and what it published before is read "
+                    + "like another Mac's: newer versions come back, and a note changed on both "
+                    + "sides keeps both as a conflict copy. Nothing was discarded"
+            }
+        }
+    }
+
+    /// Changes only by `fork(because:)`. Every other write path treats it as
+    /// fixed, and every vector in the history that names it stays valid after a
+    /// fork: the old identifier becomes one more foreign device.
+    public private(set) var deviceID: DeviceID
+    public private(set) var deviceName: String
+
+    /// A fork this process has not told anyone about yet; see
+    /// `takeUnreportedFork()`.
+    private var unreportedFork: Fork?
 
     private let database: Database
     private let versionRetention: Int
     private let now: () -> Date
     private let formatter: ISO8601DateFormatter
 
+    /// `host` is this Mac as `HostIdentity` names it; `nil` skips the check
+    /// that the replica belongs here, for a Mac that will not say.
     public init(
         database: Database,
         deviceName: String = ProcessInfo.processInfo.hostName,
+        host: String? = HostIdentity.current(),
         versionRetention: Int = defaultVersionRetention,
         now: @escaping () -> Date = Date.init
     ) throws {
@@ -102,18 +145,26 @@ public final class Replica {
 
         try Schema.migrate(database)
 
-        // The device row is written once and never rewritten: every version
-        // vector already in the history refers to it.
-        if let existing = try database.query("SELECT device_id, name FROM device WHERE singleton = 0").first,
-           let id = existing.text("device_id")
-        {
+        // The device row changes only by forking, which keeps every vector in
+        // the history valid: the old identifier becomes a foreign device.
+        let existing = try database.query("SELECT device_id, name, host FROM device WHERE singleton = 0").first
+        if let existing, let id = existing.text("device_id") {
             self.deviceID = DeviceID(rawValue: id)
             self.deviceName = existing.text("name") ?? deviceName
+
+            let recorded = existing.text("host") ?? ""
+            if let host, recorded.isEmpty {
+                try database.run("UPDATE device SET host = ? WHERE singleton = 0", [.text(host)])
+            } else if let host, recorded != host {
+                // Before anything else can bump a counter under an identifier
+                // the original Mac is still using.
+                try fork(because: .openedOnAnotherMac, host: host, name: deviceName)
+            }
         } else {
             let generated = DeviceID.generate()
             try database.run(
-                "INSERT INTO device (singleton, device_id, name) VALUES (0, ?, ?)",
-                [.text(generated.rawValue), .text(deviceName)]
+                "INSERT INTO device (singleton, device_id, name, host) VALUES (0, ?, ?, ?)",
+                [.text(generated.rawValue), .text(deviceName), .text(host ?? "")]
             )
             self.deviceID = generated
             self.deviceName = deviceName
@@ -163,6 +214,7 @@ public final class Replica {
     public static func open(
         at url: URL,
         deviceName: String = ProcessInfo.processInfo.hostName,
+        host: String? = HostIdentity.current(),
         fileManager: FileManager = .default,
         now: @escaping () -> Date = Date.init
     ) throws -> Replica {
@@ -173,6 +225,7 @@ public final class Replica {
         return try Replica(
             database: try Database(path: url.path(percentEncoded: false)),
             deviceName: deviceName,
+            host: host,
             now: now
         )
     }
@@ -535,6 +588,76 @@ public final class Replica {
                 DeviceManifest.Entry(id: $0.id, version: $0.version, isDeletion: $0.isDeleted)
             }
         )
+    }
+
+    // MARK: - Identity
+
+    /// Gives up this replica's device identifier for a new one, keeping every
+    /// note, vector and retained version it holds.
+    ///
+    /// The one way out of a history this replica can no longer extend honestly.
+    /// A replica restored from a backup has forgotten sequence numbers it
+    /// already spent, and a replica copied to another Mac shares its counters
+    /// with the original; either way, going on under the same identifier would
+    /// publish different content under numbers some peer already holds, and
+    /// that peer would ignore it — silently, until the note's next edit. A new
+    /// identifier starts a new counter, and the old one stays in every vector
+    /// as a foreign device, so what was published under it orders exactly as
+    /// before. Its subtree in the folder is then read like any other Mac's.
+    @discardableResult
+    public func fork(because reason: Fork.Reason) throws -> Fork {
+        try fork(because: reason, host: nil, name: nil)
+    }
+
+    @discardableResult
+    private func fork(because reason: Fork.Reason, host: String?, name: String?) throws -> Fork {
+        let fork = Fork(former: deviceID, successor: DeviceID.generate(), reason: reason)
+        try database.transaction {
+            try database.run(
+                """
+                INSERT INTO former_identities (device_id, reason, retired_at) VALUES (?, ?, ?)
+                ON CONFLICT (device_id) DO NOTHING
+                """,
+                [.text(fork.former.rawValue), .text(reason.rawValue), .text(string(now()))]
+            )
+            try database.run(
+                "UPDATE device SET device_id = ? WHERE singleton = 0",
+                [.text(fork.successor.rawValue)]
+            )
+            if let host {
+                try database.run("UPDATE device SET host = ? WHERE singleton = 0", [.text(host)])
+            }
+            if let name {
+                try database.run("UPDATE device SET name = ? WHERE singleton = 0", [.text(name)])
+            }
+        }
+        deviceID = fork.successor
+        if let name { deviceName = name }
+        unreportedFork = fork
+        return fork
+    }
+
+    /// The fork this process made and has not reported, once. A fork can
+    /// happen while the replica opens, before any pass exists to say so; the
+    /// first pass that asks reports it.
+    public func takeUnreportedFork() -> Fork? {
+        defer { unreportedFork = nil }
+        return unreportedFork
+    }
+
+    /// Identifiers this replica published under before a fork, and why it gave
+    /// each up. The reason decides what the old subtree is: after
+    /// `behindItsPublication` it is this Mac's own past, while after
+    /// `openedOnAnotherMac` it is still the original Mac, alive and syncing.
+    public func formerIdentities() throws -> [DeviceID: Fork.Reason] {
+        var former: [DeviceID: Fork.Reason] = [:]
+        for row in try database.query("SELECT device_id, reason FROM former_identities") {
+            guard let id = row.text("device_id"),
+                  let reason = row.text("reason").flatMap(Fork.Reason.init(rawValue:))
+            else { continue }
+            former[DeviceID(rawValue: id)] = reason
+        }
+        return former
     }
 
     // MARK: - Reading

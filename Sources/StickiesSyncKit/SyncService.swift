@@ -17,11 +17,20 @@ public struct SyncOutcome: Sendable {
     /// nothing to do.
     public var unopenedPeers: [DeviceID] = []
     public var publishedRecords = 0
+    /// False when this Mac's own last publication could not be read back, so
+    /// nothing was published over it.
+    public var published = true
+    /// Notes the replica had forgotten and took back from this Mac's own
+    /// publication, because the container already held exactly that.
+    public var caughtUp: [StickyID] = []
+    /// This pass, or the replica's opening, gave up the device identifier.
+    public var fork: Replica.Fork?
     public var warnings: [String] = []
     public var wasDryRun = false
 
     public var didAnything: Bool {
         !localChanges.isEmpty || !adopted.isEmpty || !removed.isEmpty || !conflicts.isEmpty
+            || !caughtUp.isEmpty || fork != nil
     }
 }
 
@@ -45,7 +54,8 @@ public struct ConflictReport: Hashable, Sendable {
 public struct SyncService {
     private let home: URL
     private let replica: Replica
-    private let channel: SealedChannel
+    /// As constructed; use `channel`, which follows the replica through a fork.
+    private let configuredChannel: SealedChannel
     private let reader: StickiesReader
     private let coordinator: ApplyCoordinator
     private let now: () -> Date
@@ -60,7 +70,7 @@ public struct SyncService {
     ) {
         self.home = home
         self.replica = replica
-        self.channel = channel
+        self.configuredChannel = channel
         self.reader = reader
         self.coordinator = coordinator
         self.now = now
@@ -98,10 +108,18 @@ public struct SyncService {
     public func syncOnce(dryRun: Bool = false, confirmingLargeChange: Bool = false) throws -> SyncOutcome {
         var outcome = SyncOutcome(wasDryRun: dryRun)
 
-        // 1. Record what this Mac has done since the last pass, so what gets
-        //    published and compared is current.
         let snapshot = try reader.read()
         outcome.warnings += snapshot.problemWarnings
+
+        // 0. Before anything is stamped with this Mac's counter, make sure the
+        //    replica has not forgotten numbers it already spent.
+        if !dryRun {
+            outcome.published = try catchUpWithOwnPublication(snapshot, &outcome)
+        }
+        outcome.fork = replica.takeUnreportedFork()
+
+        // 1. Record what this Mac has done since the last pass, so what gets
+        //    published and compared is current.
         outcome.localChanges =
             dryRun
             ? []
@@ -118,13 +136,126 @@ public struct SyncService {
         // 3. Write everything in one batch, then tell the replica what landed.
         if !dryRun {
             try apply(plan, into: &outcome)
-            try publish(&outcome)
+            if outcome.published {
+                try publish(&outcome)
+            }
         } else {
             outcome.adopted = plan.notes.map(\.id)
             outcome.removed = plan.removals
         }
 
         return outcome
+    }
+
+    // MARK: - Remembering what was published
+
+    /// The channel as it stands for the replica's current identifier, which a
+    /// fork can change between one pass and the next — or within one.
+    private var channel: SealedChannel {
+        configuredChannel.publishing(as: replica.deviceID)
+    }
+
+    /// Compares the replica against this Mac's own last publication, which
+    /// lives in the sync folder and so survives whatever happened to the
+    /// replica's file.
+    ///
+    /// A replica restored from a backup has forgotten versions it already
+    /// published. Left alone, it stamps the next edit of such a note with a
+    /// sequence number it has already spent: one number behind and the other
+    /// Mac ignores the edit as old news; two or more and this Mac's own older
+    /// publication comes back and overwrites it. Both were measured.
+    ///
+    /// Each note the publication is ahead on is settled one of two ways. Where
+    /// the container holds exactly what was published, the replica simply takes
+    /// the published state: it forgot, nothing happened. Where it does not, no
+    /// one can say which side is newer — the container may have been restored
+    /// along with the replica, or edited since — and if this Mac's own counter
+    /// is involved the replica forks to a new identifier. The old one's subtree
+    /// is then read like another Mac's, so the ordinary merge decides: newer
+    /// versions come back, and a note changed on both sides keeps both.
+    ///
+    /// Returns false when the publication is there and cannot be read. Writing
+    /// over it then would destroy the only record of what the replica forgot.
+    private func catchUpWithOwnPublication(
+        _ snapshot: StickiesSnapshot,
+        _ outcome: inout SyncOutcome
+    ) throws -> Bool {
+        // A read that found nothing proves nothing about any note, and
+        // `reconcile` refuses it before anything is recorded.
+        guard !snapshot.notes.isEmpty || !snapshot.unreadableNoteIDs.isEmpty else { return true }
+
+        let channel = self.channel
+        let manifest: DeviceManifest
+        switch channel.ownPublication() {
+        case .none:
+            return true
+        case .unopenable:
+            // Sealed under a key this Mac no longer holds — a `vault rotate` —
+            // so there is nothing to compare against, and the publish below
+            // replaces it under the current one.
+            return true
+        case .unreadable(let reason):
+            outcome.warnings.append(
+                "cannot read back what this Mac last published, so nothing was published over it "
+                    + "this pass — \(reason)"
+            )
+            return false
+        case .opened(let opened):
+            manifest = opened
+        }
+
+        let me = replica.deviceID
+        let known = Dictionary(uniqueKeysWithValues: try replica.knownNotes().map { ($0.id, $0) })
+        let onDisk = Dictionary(uniqueKeysWithValues: snapshot.notes.map { ($0.id, $0) })
+        var unsettled = false
+
+        for entry in manifest.entries {
+            let held = known[entry.id]?.version ?? VersionVector()
+            let ordering = held.ordering(against: entry.version)
+            guard ordering == .ancestor || ordering == .concurrent else { continue }
+
+            // Only this Mac's own counter can be spent twice. A note behind on
+            // someone else's comes back from that Mac in the ordinary way.
+            let spentHere = entry.version[me] > held[me]
+
+            guard ordering == .ancestor, !snapshot.unreadableNoteIDs.contains(entry.id),
+                  case .arrived(let record) = try channel.record(entry.id, from: me),
+                  record.version == entry.version,
+                  Self.container(onDisk[entry.id], holds: record)
+            else {
+                if spentHere { unsettled = true }
+                continue
+            }
+
+            // The container's own copy rather than the published one, so this
+            // Mac's window placement is what the replica remembers and the next
+            // scan has nothing to report. Stamped now, like every version taken
+            // from a peer, and not with the record's own time: that travels as
+            // an XML property-list date, whole seconds only, and found end to
+            // end, an older version recorded within the same second then
+            // outranked it — and was republished under the newer vector.
+            try replica.integrate(
+                id: entry.id,
+                note: onDisk[entry.id],
+                isDeleted: record.isDeletion,
+                version: record.version,
+                origin: record.origin
+            )
+            outcome.caughtUp.append(entry.id)
+        }
+
+        if unsettled {
+            try replica.fork(because: .behindItsPublication)
+        }
+        return true
+    }
+
+    /// Whether the container holds what `record` says, in the parts that
+    /// travel. Geometry never does, so it never counts.
+    private static func container(_ note: StickyNote?, holds record: SyncRecord) -> Bool {
+        if record.isDeletion { return note == nil }
+        guard let note, let published = record.note else { return false }
+        return !NoteDigest(note).differsInSyncedPartsFrom(NoteDigest(published))
     }
 
     // MARK: - Deciding
@@ -150,6 +281,11 @@ public struct SyncService {
         )
 
         let reading = try channel.peerManifests()
+        // This Mac's own past, after a fork: read for what it published, but
+        // not another Mac, and not to be named as one. A replica that forked
+        // because it was copied is different — its old identifier is the
+        // original Mac, still very much a peer.
+        let former = Set(try replica.formerIdentities().filter { $0.value == .behindItsPublication }.keys)
         for unopened in reading.unopened {
             // Nothing this Mac's vault can read, so it is not a peer as far as
             // this pass is concerned — it could be a Mac that has not been paired
@@ -163,7 +299,9 @@ public struct SyncService {
         }
 
         for manifest in reading.manifests {
-            outcome.peerNames.append(manifest.deviceName)
+            if !former.contains(manifest.device) {
+                outcome.peerNames.append(manifest.deviceName)
+            }
 
             for entry in manifest.entries {
                 let local = localRecords[entry.id]

@@ -137,17 +137,18 @@ before a release can call itself 1.0.0.
   `forget-device` gap arriving by a second route.
 
   Restore `replica.sqlite3` from a backup and the device ID survives while the
-  counters rewind. This Mac re-issues sequence numbers it has already spent on
-  different content, peers that saw the higher number ignore everything it
-  publishes from then on, and it syncs nothing, silently, for good. That is the
-  only item on this list with no visible symptom at all.
+  counters rewind, so this Mac re-issues sequence numbers it has already spent on
+  different content. Measured 2026-12-12, it is narrower than first written here:
+  notes left untouched recover from the other Mac on the next pass. The damage is
+  to an edit made before that pass — kept on this Mac only and silently, if the
+  backup was one version behind; overwritten by this Mac's own older publication,
+  if two or more — and, after a whole-disk restore with the other Mac offline, to
+  every version only this Mac had published, which it ignored and then wrote over.
 
-  The fix is small and well-trodden: an incarnation value regenerated whenever the
-  database is created, stored beside the device ID and carried in the manifest, so
-  a peer can tell "my known peer" from "a replica that lost its memory" and treat
-  the second as a new device rather than a continuation. The rewind case needs one
-  thing more — the highest sequence this Mac has ever published, kept somewhere a
-  database restore cannot roll back with it.
+  Built as decisions #65–#67 in [ARCHITECTURE.md](ARCHITECTURE.md). The
+  incarnation value sketched here turned out unnecessary: the sync folder is the
+  store a database restore cannot roll back, and this Mac's own publication there
+  already says what it spent.
 
 - **Tell an evicted iCloud file from a missing one.** The highest-likelihood
   failure on this list, because Optimize Mac Storage is on by default. An evicted

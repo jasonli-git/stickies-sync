@@ -75,6 +75,24 @@ enum Schema {
         ALTER TABLE notes RENAME COLUMN state_hash TO appearance_hash;
         ALTER TABLE notes ADD COLUMN geometry_hash TEXT NOT NULL DEFAULT '';
         """,
+
+        """
+        -- The Mac this replica belongs to, as `HostIdentity` digests it. Empty
+        -- for replicas that predate it; the first open on any Mac adopts that
+        -- Mac, because before this there was no way to have moved.
+        ALTER TABLE device ADD COLUMN host TEXT NOT NULL DEFAULT '';
+
+        -- Identifiers this replica has published under and given up: when it
+        -- was opened on another Mac, or found behind what it had published. The
+        -- old identifiers stay in version vectors as foreign counters and their
+        -- subtrees stay in the folder, read like any other Mac's, so a later
+        -- `forget-device` needs to know which of them were this Mac all along.
+        CREATE TABLE former_identities (
+            device_id   TEXT PRIMARY KEY,
+            reason      TEXT NOT NULL,
+            retired_at  TEXT NOT NULL
+        );
+        """,
     ]
 
     /// Applies whatever has not been applied yet. Safe to call on every open.

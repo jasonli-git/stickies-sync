@@ -160,6 +160,15 @@ struct SyncCommand: ParsableCommand {
         if outcome.wasDryRun {
             lines.append("Dry run: nothing was changed.")
         }
+        if let fork = outcome.fork {
+            lines.append("  ! Sync database: \(fork).")
+        }
+        if !outcome.caughtUp.isEmpty {
+            lines.append(
+                "  = \(outcome.caughtUp.count) note(s) the sync database had forgotten were taken back "
+                    + "from what this Mac last published; the notes themselves were already current"
+            )
+        }
         for change in outcome.localChanges {
             lines.append("  \(change.glyph) \(change) (here)")
         }
@@ -192,7 +201,11 @@ struct SyncCommand: ParsableCommand {
                 "no other Macs this vault can read"
             }
         lines.append("")
-        lines.append("\(outcome.publishedRecords) record(s) published as \(replica.deviceName); \(peers).")
+        if outcome.published || outcome.wasDryRun {
+            lines.append("\(outcome.publishedRecords) record(s) published as \(replica.deviceName); \(peers).")
+        } else {
+            lines.append("Nothing published as \(replica.deviceName) this pass; \(peers).")
+        }
 
         // Said here rather than left to the warnings, because this is the one
         // state that otherwise reads as "nothing to do": a Mac publishing under

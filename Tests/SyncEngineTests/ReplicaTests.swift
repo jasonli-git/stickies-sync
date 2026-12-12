@@ -397,6 +397,73 @@ struct ReplicaTests {
         #expect(try replica.knownNotes().allSatisfy { !$0.isDeleted })
     }
 
+    // MARK: - Which Mac a replica belongs to
+
+    @Test("A replica reopened on the same Mac keeps its identifier")
+    func sameMacKeepsIdentity() throws {
+        let database = try Database.inMemory()
+        let first = try Replica(database: database, deviceName: "mini", host: "host-1")
+        let again = try Replica(database: database, deviceName: "mini", host: "host-1")
+
+        #expect(again.deviceID == first.deviceID)
+        #expect(again.takeUnreportedFork() == nil)
+        #expect(try again.formerIdentities().isEmpty)
+    }
+
+    @Test("A replica from before host binding adopts the Mac it is opened on, without forking")
+    func unboundReplicaAdoptsItsMac() throws {
+        let database = try Database.inMemory()
+        let old = try Replica(database: database, deviceName: "mini", host: nil)
+        let adopted = try Replica(database: database, deviceName: "mini", host: "host-1")
+        let reopened = try Replica(database: database, deviceName: "mini", host: "host-1")
+
+        #expect(adopted.deviceID == old.deviceID)
+        #expect(reopened.deviceID == old.deviceID)
+        #expect(adopted.takeUnreportedFork() == nil)
+    }
+
+    @Test("A replica opened on another Mac forks before anything is stamped, keeping what it knows")
+    func movedReplicaForks() throws {
+        let clock = TestClock()
+        let database = try Database.inMemory()
+        let original = try Replica(database: database, deviceName: "old-mac", host: "host-1", now: clock.now)
+        _ = try original.reconcile(with: [try note("1", text: "Kept")])
+        clock.advance()
+
+        let moved = try Replica(database: database, deviceName: "new-mac", host: "host-2", now: clock.now)
+
+        #expect(moved.deviceID != original.deviceID)
+        #expect(moved.deviceName == "new-mac")
+        #expect(try moved.formerIdentities() == [original.deviceID: .openedOnAnotherMac])
+        let fork = try #require(moved.takeUnreportedFork())
+        #expect(fork == Replica.Fork(former: original.deviceID, successor: moved.deviceID, reason: .openedOnAnotherMac))
+        #expect(moved.takeUnreportedFork() == nil)
+
+        // The old identifier is now a foreign counter, and the next edit is
+        // stamped with the new one only.
+        let changes = try moved.reconcile(with: [try note("1", text: "Edited on the new Mac")])
+        #expect(changes.first?.version == VersionVector(counters: [original.deviceID: 1, moved.deviceID: 1]))
+    }
+
+    @Test("Forking keeps every note, vector and version, and the next open keeps the new identifier")
+    func forkIsDurable() throws {
+        let clock = TestClock()
+        let database = try Database.inMemory()
+        let replica = try Replica(database: database, deviceName: "mini", host: "host-1", now: clock.now)
+        _ = try replica.reconcile(with: [try note("1", text: "One"), try note("2", text: "Two")])
+        let before = try replica.knownNotes()
+        let former = replica.deviceID
+
+        let fork = try replica.fork(because: .behindItsPublication)
+
+        #expect(fork.former == former && fork.successor == replica.deviceID)
+        #expect(try replica.knownNotes() == before)
+        #expect(try replica.versions(of: try stickyID("1")).count == 1)
+        let reopened = try Replica(database: database, deviceName: "mini", host: "host-1", now: clock.now)
+        #expect(reopened.deviceID == fork.successor)
+        #expect(try reopened.formerIdentities() == [former: .behindItsPublication])
+    }
+
     // MARK: - A change too large to be an edit
 
     /// Stands in for AppKit's RTF reader, which this target cannot load: the

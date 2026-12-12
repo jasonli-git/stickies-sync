@@ -206,6 +206,13 @@ stickiesctl sync --confirm-large-change
 The running agent never confirms on its own, so editing most of your notes while
 it is stopped needs this once too.
 
+If the sync database (`replica.sqlite3`) is deleted, restored from a backup, or
+copied to another Mac, the next sync notices by comparing it against what this
+Mac last published to the sync folder, and says so. A restored database whose
+notes are untouched simply catches up. Otherwise this Mac carries on as a new
+device and nothing is discarded: a note changed both before and after the
+restore keeps both versions, one as a conflict copy.
+
 **If that folder is in iCloud Drive, right-click it in Finder and choose "Keep
 Downloaded", on every Mac.** With Optimize Mac Storage on — which is the default —
 iCloud may evict files from it, and an evicted file is indistinguishable from a

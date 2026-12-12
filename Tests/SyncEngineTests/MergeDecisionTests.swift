@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import StickiesFormat
 import Testing
@@ -76,6 +77,74 @@ struct MergeDecisionTests {
         // on every subsequent pass.
         #expect(resolution.version == VersionVector(counters: [macA: 2, macB: 1]))
         #expect(resolution.conflictCopy != nil)
+    }
+
+    // MARK: - Concurrent, but the same words
+
+    private func record(
+        origin: DeviceID,
+        version: [DeviceID: Int],
+        state: StickyWindowState,
+        at offset: TimeInterval
+    ) throws -> SyncRecord {
+        SyncRecord(
+            id: try stickyID("17"),
+            origin: origin,
+            version: VersionVector(counters: version),
+            isDeletion: false,
+            note: try note("17", text: "Same words", state: state),
+            recordedAt: epoch.addingTimeInterval(offset)
+        )
+    }
+
+    @Test("Concurrent versions with identical content merge their vectors and make no copy")
+    func identicalContentIsNotAConflict() throws {
+        // What a Mac whose replica was deleted publishes: the note it still
+        // holds, stamped as its own.
+        let survivor = try record(origin: macA, version: [macA: 3], state: windowState("17"), at: 10)
+        let reborn = try record(origin: macB, version: [macB: 1], state: windowState("17"), at: 20)
+
+        let onA = try #require(MergeDecision.resolve(local: survivor, remote: reborn))
+        let onB = try #require(MergeDecision.resolve(local: reborn, remote: survivor))
+
+        for resolution in [onA, onB] {
+            #expect(resolution.conflictCopy == nil)
+            #expect(resolution.adopt == nil)
+            #expect(resolution.version == VersionVector(counters: [macA: 3, macB: 1]))
+        }
+    }
+
+    @Test("Where only the window differs, nothing is adopted: placement never travels")
+    func identicalContentIgnoresGeometry() throws {
+        let here = try record(
+            origin: macA, version: [macA: 1],
+            state: windowState("17", frame: CGRect(x: 0, y: 0, width: 200, height: 100)), at: 10
+        )
+        let there = try record(
+            origin: macB, version: [macB: 1],
+            state: windowState("17", frame: CGRect(x: 900, y: 600, width: 400, height: 300)), at: 20
+        )
+
+        let resolution = try #require(MergeDecision.resolve(local: here, remote: there))
+        #expect(resolution.adopt == nil)
+        #expect(resolution.conflictCopy == nil)
+    }
+
+    @Test("Identical words in different colours: the later colour wins on both Macs, with no copy")
+    func identicalContentDifferentColour() throws {
+        let yellow = try record(origin: macA, version: [macA: 1], state: windowState("17"), at: 10)
+        let blue = try record(
+            origin: macB, version: [macB: 1],
+            state: windowState("17", color: StickyColor(red: 0.6, green: 0.8, blue: 1)), at: 20
+        )
+
+        let onA = try #require(MergeDecision.resolve(local: yellow, remote: blue))
+        let onB = try #require(MergeDecision.resolve(local: blue, remote: yellow))
+
+        #expect(onA.adopt == blue)
+        #expect(onB.adopt == nil)
+        #expect(onA.conflictCopy == nil && onB.conflictCopy == nil)
+        #expect(onA.version == onB.version)
     }
 
     @Test("Both Macs pick the same winner and name the copy the same thing")

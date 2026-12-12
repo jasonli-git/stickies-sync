@@ -74,6 +74,23 @@ public enum MergeDecision {
             break
         }
 
+        // The same words on both sides is not a conflict, however the vectors
+        // got there. A Mac whose replica was deleted comes back as a new device
+        // and stamps every note it still holds as its own; before this, every
+        // one of them became a conflict copy of itself, on every Mac — measured,
+        // three notes turned into six. Nothing is lost by keeping one: the bytes
+        // are identical. Colour can still differ, and the later side's colour is
+        // kept by the same rule that breaks every other tie, with no copy made
+        // for it.
+        if let localNote = local.note, let remoteNote = remote.note {
+            let mine = NoteDigest(localNote)
+            let theirs = NoteDigest(remoteNote)
+            if mine.content == theirs.content {
+                let adoptTheirs = mine.appearance != theirs.appearance && isLater(remote, than: local)
+                return Resolution(adopt: adoptTheirs ? remote : nil, version: merged)
+            }
+        }
+
         // Both sides have content. One keeps the identifier; the other becomes a
         // new note. Which is which must not depend on who is asking.
         let remoteWins = isLater(remote, than: local)

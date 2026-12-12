@@ -26,6 +26,18 @@ public struct SealedChannel: Sendable {
         public var unopened: [Unopened] = []
     }
 
+    /// What this Mac finds when it reads back its own last publication.
+    public enum OwnPublication: Sendable {
+        /// It has never published, under this identifier.
+        case none
+        case opened(DeviceManifest)
+        /// On disk, and the bytes would not read: not downloaded, or damaged.
+        case unreadable(String)
+        /// The bytes read but did not open under this vault — sealed before a
+        /// `vault rotate`, or not written by this Mac at all.
+        case unopenable(String)
+    }
+
     /// What came back for one advertised record.
     public enum Fetched: Sendable {
         case arrived(SyncRecord)
@@ -45,6 +57,13 @@ public struct SealedChannel: Sendable {
     }
 
     public var vaultID: String { vault.keyID }
+
+    /// The same channel, speaking for `device` — after a fork.
+    public func publishing(as device: DeviceID) -> SealedChannel {
+        device == self.device
+            ? self
+            : SealedChannel(transport: transport.publishing(as: device), vault: vault, device: device)
+    }
 
     public func publish(manifest: DeviceManifest, records: [SyncRecord]) throws {
         var sealed: [RecordName: Data] = [:]
@@ -76,6 +95,23 @@ public struct SealedChannel: Sendable {
             }
         }
         return reading
+    }
+
+    /// Read back, so a replica can tell whether it has forgotten anything it
+    /// already told the other Macs.
+    public func ownPublication() -> OwnPublication {
+        let bytes: Data
+        do {
+            guard let read = try transport.ownManifest() else { return .none }
+            bytes = read
+        } catch {
+            return .unreadable(error.localizedDescription)
+        }
+        do {
+            return .opened(try vault.open(manifest: bytes, publishedBy: device))
+        } catch {
+            return .unopenable(String(describing: error))
+        }
     }
 
     public func record(_ id: StickyID, from peer: DeviceID) throws -> Fetched {

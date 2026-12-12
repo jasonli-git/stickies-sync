@@ -60,12 +60,24 @@ public struct PassRecordStore: Sendable {
     /// One line a person can read. A Foundation error's own description is
     /// its whole userInfo dictionary, over several lines; its localized
     /// description is the sentence.
-    public static func describe(_ error: any Error) -> String {
+    ///
+    /// `withPath` adds the file the error names, which the sentence gives only
+    /// by its last component ("The file “Stickies” couldn’t be opened…"). The
+    /// agent's log asks for it; `doctor`, whose line is already long, does not.
+    public static func describe(_ error: any Error, withPath: Bool = false) -> String {
         let ns = error as NSError
-        let text = [NSCocoaErrorDomain, NSPOSIXErrorDomain, NSURLErrorDomain].contains(ns.domain)
-            ? ns.localizedDescription
-            : String(describing: error)
+        let foundation = [NSCocoaErrorDomain, NSPOSIXErrorDomain, NSURLErrorDomain].contains(ns.domain)
+        var text = foundation ? ns.localizedDescription : String(describing: error)
+        if withPath, foundation, let path = filePath(of: ns), !text.contains(path) {
+            text += " (\(path))"
+        }
         return text.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
+
+    private static func filePath(of error: NSError) -> String? {
+        if let path = error.userInfo[NSFilePathErrorKey] as? String { return path }
+        if let url = error.userInfo[NSURLErrorKey] as? URL, url.isFileURL { return url.path(percentEncoded: false) }
+        return nil
     }
 
     public func recordFailure(at now: Date, reason: String) {

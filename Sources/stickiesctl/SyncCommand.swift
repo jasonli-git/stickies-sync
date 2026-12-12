@@ -290,7 +290,7 @@ private final class SyncRunner: @unchecked Sendable {
                 backoff.recordFailure(at: now)
                 guard reporter.decide(failure: error, explicit: explicit).shouldReport else { return }
 
-                printError("\(Self.timestamp(now)) sync pass failed, still running: \(error)")
+                printError("\(Self.timestamp(now)) sync pass failed, still running: \(PassRecordStore.describe(error, withPath: true))")
                 if let refusal = error.reconcileRefusal {
                     printError(refusal.remedy(command: "sync"))
                 }
@@ -318,7 +318,7 @@ private final class SyncRunner: @unchecked Sendable {
             )
         } catch {
             logBound = nil
-            printError("could not bound the log, so it will grow from here: \(error)")
+            printError("could not bound the log, so it will grow from here: \(PassRecordStore.describe(error, withPath: true))")
         }
     }
 

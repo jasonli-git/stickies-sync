@@ -65,7 +65,14 @@ italics; it is not repeated here.
       `doctor` on both shows this Mac and the peer syncing, and that an edit on
       each arrives on the other. Mixed 0.6.1/rc operation is expected to work
       while the second Mac waits: formats are unchanged and 0.6.1 ignores
-      `heartbeat.plist`.
+      `heartbeat.plist`. Installed on both Macs 2026-12-12 (mini 14:35, MacBook
+      14:39); `doctor` on the mini reads ok for both. Still to see: an edit each
+      way, and a few days unattended.
+      Note: the install showed the agent logging a failed pass as Foundation's
+      multi-line error dump. Fixed on `fix/log-failure-reason`: the log, `watch`
+      and the log-bound warning now print the one-line reason `doctor` uses, plus
+      the file's full path. It ships in the next build; 1.0.0's CHANGELOG entry
+      should name it.
 - [ ] **Measure #68 with the installed agent** — that Full Disk Access lets
       `~/bin/stickiesctl` request downloads under `launchd` (a fresh build without
       it was refused with 257, and listing raised a consent prompt), and how soon

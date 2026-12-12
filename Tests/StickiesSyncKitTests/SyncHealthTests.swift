@@ -144,4 +144,23 @@ struct SyncHealthTests {
         #expect(line.contains("permission"))
         #expect(PassRecordStore.describe(WriterLock.Busy(holder: nil, waited: 30)).hasPrefix("another process"))
     }
+
+    @Test("The log's line names the file, still on one line; doctor's does not")
+    func logLineNamesThePath() {
+        // The shape the installed agent logged on 2026-12-12: a folder read
+        // refused, with the POSIX cause nested inside.
+        let denied = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileReadNoPermission.rawValue, userInfo: [
+            NSFilePathErrorKey: "/Users/you/Library/Containers/com.apple.Stickies/Data/Library/Stickies",
+            NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: 1),
+        ])
+        let logged = PassRecordStore.describe(denied, withPath: true)
+        #expect(logged.hasSuffix("(/Users/you/Library/Containers/com.apple.Stickies/Data/Library/Stickies)"))
+        #expect(logged.contains("permission"))
+        #expect(!logged.contains("UserInfo") && !logged.contains("\n") && !logged.contains("NSUnderlyingError"))
+        #expect(!PassRecordStore.describe(denied).contains("/Users/you"))
+
+        let byURL = CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: URL(filePath: "/tmp/gone.plist")])
+        #expect(PassRecordStore.describe(byURL, withPath: true).hasSuffix("(/tmp/gone.plist)"))
+        #expect(PassRecordStore.describe(WriterLock.Busy(holder: nil, waited: 30), withPath: true).hasPrefix("another process"))
+    }
 }

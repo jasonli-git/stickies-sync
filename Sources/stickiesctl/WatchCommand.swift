@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import StickiesFormat
 import StickiesStore
+import StickiesSyncKit
 import SyncEngine
 
 struct WatchCommand: ParsableCommand {
@@ -81,7 +82,7 @@ private final class ScanRunner: @unchecked Sendable {
                 printError(line)
             }
         } catch {
-            printError("scan failed, still watching: \(error)")
+            printError("scan failed, still watching: \(PassRecordStore.describe(error, withPath: true))")
         }
     }
 }

@@ -10,10 +10,11 @@ done when its capability works end to end, its tests pass, the six project
 documents match the code, and the user has reviewed it.
 
 **The v1 scope has been complete since 2026-08-19 and 1.0.0 is not released** —
-the project is still on 0.6.1. The gap is worth naming rather than closing
-quietly, because something has to earn the number. Milestone 8 is the candidate:
-the system can still tombstone an entire container on a read that returns
-nothing, and a version that says "finished" does not belong on that. Throughout
+the installed version is 0.6.1. The gap is worth naming rather than closing
+quietly, because something has to earn the number. Milestone 8 is what earns it,
+and its work is done as 1.0.0-rc.1 (2026-12-12). The candidate becomes 1.0.0
+once it has run unattended on both real Macs; until then it has run only in
+tests and against synthetic homes. Throughout
 this document "v1" names a scope and "1.0.0" names a release, and they are not
 the same event.
 
@@ -63,7 +64,7 @@ rather than on this project's.
 
 | M | Release | Status | Deliverable |
 |---|---------|--------|-------------|
-| 8 | v1.0.0 | ⏳ in progress | **Trustworthy unattended** — refuse to tombstone a container that read as empty, refuse a change too large to be an edit, survive the loss or rollback of the replica, notice an apply that was interrupted, tell an evicted iCloud file from a missing one, lock the container between processes, assert that syncing is current rather than merely quiet, and exercise what never has been |
+| 8 | v1.0.0 | 🧪 1.0.0-rc.1, awaiting a run on both Macs | **Trustworthy unattended** — refuse to tombstone a container that read as empty, refuse a change too large to be an edit, survive the loss or rollback of the replica, notice an apply that was interrupted, tell an evicted iCloud file from a missing one, lock the container between processes, assert that syncing is current rather than merely quiet, and exercise what never has been |
 | 9 | v1.1.0 | ⬜ planned | **Footprint** — bytes written per pass, counted where they are written; the agent profiled with `mac-sitrep` and the result published under a drift gate |
 | 10 | v1.2.0 | ⬜ planned | **Leaving cleanly** — `forget-device`, a named answer for a Mac that leaves, and an uninstall that discharges [SPEC.md](SPEC.md) principle 2 |
 | 6 | v1.3.0 | ⬜ optional | **Menu bar app** — sync status, pause/resume, conflict resolution UI, history browser with restore |

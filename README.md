@@ -400,10 +400,10 @@ then pair every other Mac with it again.
 
 ## Status
 
-v0.6.1 — the v1 scope is complete, and 1.0.0 is deliberately not released yet.
-Notes sync between Macs, verified between two real ones, and the sync folder now
-holds nothing readable. Both real Macs were migrated, paired, and seen exchanging
-notes sealed in both directions over iCloud Drive on 2026-08-19. What 1.0.0 is
-waiting on is Milestone 8, which closes the ways this can still lose a note or
-fail quietly. Progress is in [ROADMAP.md](ROADMAP.md); what shipped is in
+v1.0.0-rc.1 — the v1 scope is complete, and so is Milestone 8, which closes the
+ways this could lose a note or fail quietly. Notes sync between Macs, verified
+between two real ones, and the sync folder holds nothing readable. Both real
+Macs were seen exchanging notes sealed in both directions over iCloud Drive on
+2026-08-19, on 0.6.1. The release candidate has run only in tests and against
+synthetic homes; it becomes 1.0.0 once it has run unattended on both Macs. Progress is in [ROADMAP.md](ROADMAP.md); what shipped is in
 [CHANGELOG.md](CHANGELOG.md).

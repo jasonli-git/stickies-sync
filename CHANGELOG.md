@@ -3,6 +3,71 @@
 All notable changes to StickiesSync. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.0.0-rc.1] — 2026-12-12
+
+Milestone 8, as a release candidate. Every way the project knew of to lose a note
+or fail without saying so is now closed or refused by name, and each refusal has
+a remedy in README's *When something goes wrong*. It becomes 1.0.0 once it has
+run unattended on both real Macs; until then it has run only in tests and on
+synthetic homes.
+
+### Added
+
+- **`doctor` says whether syncing is happening**, not merely that nothing failed.
+  A line for this Mac's last pass and one for each other Mac. Passes failing, or
+  none tried for 15 minutes while the agent is installed, fail the run. Another
+  Mac quiet for a day is a warning, since it may be asleep. Each Mac publishes a
+  sealed `heartbeat.plist`, rounded to the hour so an idle Mac rewrites it at
+  most hourly (#71).
+- **`stickiesctl restore --all`** puts every note back as this Mac last synced
+  it, in one write: the remedy for a container restored from Time Machine or
+  replaced (#74).
+- **A recovery section in README**, ordered by what a person sees (#59).
+
+### Changed
+
+- **A container that reads as empty is refused**, not recorded as every note
+  deleted (#63). **So is a pass that would rewrite or delete more than half the
+  notes, and at least five** — what a Time Machine restore looks like (#64). Text
+  is what counts, so Stickies re-saving a note does not trip it. Both name every
+  note at stake; `sync --confirm-large-change` confirms a real one.
+- **One process at a time changes a Mac's notes or its sync database** (#69). A
+  hand-run command waits for the agent's pass, says so, and after 30 seconds
+  gives up and names the process holding it.
+- **An apply that a dead process left unfinished is noticed** by the next run
+  (#70). If Stickies stayed closed, the notes are put back as they were before it
+  and Stickies is reopened. Otherwise the run names the backup holding them.
+- **An iCloud file evicted from this Mac is told apart from a missing one** (#68).
+  It is requested, reported as downloading, and the pass waits for it rather than
+  treating the note or the Mac as gone.
+- **A lost, restored or copied sync database is noticed** by comparing it against
+  what this Mac last published. A restored one catches up; otherwise the Mac
+  carries on as a new device and keeps both versions of anything changed on both
+  sides (#66, #67).
+- **A failed pass is logged once** when it starts and once when it clears, and
+  retries back off to ten minutes while it persists (#61). **The log is capped at
+  5 MB**, with one previous generation kept (#62).
+
+### Fixed
+
+- **A Mac whose clock stepped back lost the edit made after it, on every Mac**
+  (#72). Its history was ordered by wall-clock time, so the new edit sorted below
+  the version it replaced and the old text was published. History is now in the
+  order it was recorded.
+- **Stickies opened by hand partway through a write was written under** (#73). It
+  would later save its old copy back and the old text would sync as an edit. The
+  write is now undone and retried on the next pass.
+- **A read-only container reported a failed restore**, "the container may be
+  inconsistent", when nothing had been touched.
+
+### Migration
+
+Nothing to do beyond updating. The sync database gains a column and a table on
+first open, and 0.6.1 still opens it afterwards. Record and manifest formats are
+unchanged, so a Mac on 0.6.1 and one on this version sync with each other; 0.6.1
+ignores `heartbeat.plist`. As with any new binary, grant Full Disk Access to it
+again before reinstalling the agent.
+
 ## [0.6.1] — 2026-08-19
 
 ### Fixed

@@ -8,8 +8,9 @@ Working list for the current milestone. Longer-horizon items live in
 Milestone 8 — Trustworthy unattended — on `milestone/m8-trustworthy-unattended`,
 started 2026-12-12. Deliverable: nothing in [ROADMAP.md](ROADMAP.md)'s Milestone 8
 list can lose a note or fail without saying so; it gates 1.0.0. Every task below is
-done (2026-12-12); what remains is the milestone's completion pass — CHANGELOG,
-ROADMAP status, the spec drift check — and its PR.
+done, released as 1.0.0-rc.1 (2026-12-12). Next: the milestone's PR, then
+installing the candidate on both Macs and the field run below. 1.0.0 follows
+that run.
 
 ## Open
 
@@ -59,6 +60,12 @@ italics; it is not repeated here.
       unreadable; evicted files are asked for; this Mac's own publication away
       makes the pass wait. Checked under `launchd` against real iCloud. 11 tests,
       293 in total.
+- [ ] **Run 1.0.0-rc.1 unattended on both Macs** before calling it 1.0.0. Install
+      it on each (re-granting Full Disk Access to the new binary), then check
+      `doctor` on both shows this Mac and the peer syncing, and that an edit on
+      each arrives on the other. Mixed 0.6.1/rc operation is expected to work
+      while the second Mac waits: formats are unchanged and 0.6.1 ignores
+      `heartbeat.plist`.
 - [ ] **Measure #68 with the installed agent** — that Full Disk Access lets
       `~/bin/stickiesctl` request downloads under `launchd` (a fresh build without
       it was refused with 257, and listing raised a consent prompt), and how soon

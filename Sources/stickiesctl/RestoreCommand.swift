@@ -30,6 +30,10 @@ struct RestoreCommand: ParsableCommand {
     var dryRun = false
 
     func run() throws {
+        try container.exclusively { try restore() }
+    }
+
+    private func restore() throws {
         guard let id = StickyID(rawValue: stickyIdentifier) else {
             throw ValidationError("\(stickyIdentifier) is not a usable sticky identifier")
         }

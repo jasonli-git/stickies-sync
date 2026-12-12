@@ -89,6 +89,9 @@ final class SimulatedMac {
             channel: SealedChannel(transport: transport, vault: vault, device: replica.deviceID),
             reader: StickiesReader.forHome(home),
             coordinator: ApplyCoordinator.forHome(home, processControl: ClosedStickies()),
+            // Real, per Mac, and impatient, so a test of contention takes half
+            // a second rather than thirty.
+            lock: WriterLock(url: WriterLock.forHome(home).url, patience: 0.5),
             now: clock.now
         )
     }

@@ -58,6 +58,7 @@ public struct SyncService {
     private let configuredChannel: SealedChannel
     private let reader: StickiesReader
     private let coordinator: ApplyCoordinator
+    private let lock: WriterLock
     private let now: () -> Date
 
     public init(
@@ -66,9 +67,11 @@ public struct SyncService {
         channel: SealedChannel,
         reader: StickiesReader,
         coordinator: ApplyCoordinator,
+        lock: WriterLock? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.home = home
+        self.lock = lock ?? .forHome(home)
         self.replica = replica
         self.configuredChannel = channel
         self.reader = reader
@@ -104,8 +107,22 @@ public struct SyncService {
     /// emptied container, or most notes rewritten or deleted at once — really is
     /// what the user meant; see `Replica.reconcile`. Only a person can say that,
     /// so only a one-shot pass should ever pass it.
+    ///
+    /// The whole pass holds this Mac's `WriterLock` (#69), a dry run included,
+    /// since it reads the container another process could be halfway through
+    /// writing. `whileWaiting` is told, once, if another process has it.
     @discardableResult
-    public func syncOnce(dryRun: Bool = false, confirmingLargeChange: Bool = false) throws -> SyncOutcome {
+    public func syncOnce(
+        dryRun: Bool = false,
+        confirmingLargeChange: Bool = false,
+        whileWaiting: ((WriterLock.Holder?) -> Void)? = nil
+    ) throws -> SyncOutcome {
+        try lock.holding(whileWaiting: whileWaiting) {
+            try pass(dryRun: dryRun, confirmingLargeChange: confirmingLargeChange)
+        }
+    }
+
+    private func pass(dryRun: Bool, confirmingLargeChange: Bool) throws -> SyncOutcome {
         var outcome = SyncOutcome(wasDryRun: dryRun)
 
         let snapshot = try reader.read()

@@ -62,7 +62,11 @@ struct SyncCommand: ParsableCommand {
 
         guard watch else {
             let outcome = try reportingRefusal(command: "sync") {
-                try service.syncOnce(dryRun: dryRun, confirmingLargeChange: confirmLargeChange)
+                try service.syncOnce(
+                    dryRun: dryRun,
+                    confirmingLargeChange: confirmLargeChange,
+                    whileWaiting: announceWaiting
+                )
             }
             print(Self.render(outcome, replica: replica))
             // Warnings were only ever printed by the watching loop, which left a

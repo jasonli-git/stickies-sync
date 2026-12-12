@@ -1217,4 +1217,38 @@ struct ConvergenceTests {
             #expect(outcome.warnings.contains { $0.contains("unreadably — not on this Mac, and asking for it failed") })
         }
     }
+
+    // MARK: - Two processes on one Mac
+
+    @Test("A pass waits for another process changing this Mac's notes, and does nothing if it never finishes")
+    func passRespectsTheWriterLock() throws {
+        try SimulatedMac.pair { a, b, folder in
+            try b.writeNote(lostNote, text: "From B")
+            _ = try b.sync()
+            let published = folder.appending(path: "devices/\(a.replica.deviceID.rawValue)")
+
+            // Stands in for a hand-run `stickiesctl import` mid-apply.
+            let other = WriterLock(url: WriterLock.forHome(a.home).url, patience: 0)
+            try other.holding {
+                #expect(throws: WriterLock.Busy.self) { try a.sync() }
+            }
+            #expect(try a.texts().isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: published.path(percentEncoded: false)))
+
+            _ = try a.sync()
+            #expect(try a.texts() == ["From B"])
+        }
+    }
+
+    @Test("Each Mac has its own lock: a pass on one never waits for the other")
+    func locksArePerMac() throws {
+        try SimulatedMac.pair { a, b, _ in
+            try b.writeNote(lostNote, text: "Independent")
+            try WriterLock.forHome(a.home).holding {
+                _ = try b.sync()
+            }
+            _ = try a.sync()
+            #expect(try a.texts() == ["Independent"])
+        }
+    }
 }

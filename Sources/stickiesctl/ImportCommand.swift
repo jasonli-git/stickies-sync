@@ -31,6 +31,10 @@ struct ImportCommand: ParsableCommand {
     var dryRun = false
 
     func run() throws {
+        try container.exclusively { try importArchive() }
+    }
+
+    private func importArchive() throws {
         let archive = try NoteArchive(
             data: try Data(contentsOf: URL(filePath: archivePath, directoryHint: .notDirectory))
         )

@@ -75,6 +75,16 @@ struct ContainerOptions: ParsableArguments {
         return folder
     }
 
+    /// Runs a command that changes the container or the sync database while
+    /// holding this Mac's `WriterLock` (#69), so it can never overlap the agent's
+    /// pass or another hand-run command. A sync pass takes the lock itself.
+    func exclusively<T>(
+        whileWaiting: ((WriterLock.Holder?) -> Void)? = announceWaiting,
+        _ body: () throws -> T
+    ) throws -> T {
+        try WriterLock.forHome(home).holding(whileWaiting: whileWaiting, body)
+    }
+
     /// Reads the container and hands its notes to the replica. The one place the
     /// store and the engine meet.
     func reconcile(
@@ -156,6 +166,16 @@ extension ContainerOptions {
                 + failures.joined(separator: "\n")
         )
     }
+}
+
+/// Said once when a hand-run command has to wait, so a pause of up to half a
+/// minute is never a mystery.
+func announceWaiting(for holder: WriterLock.Holder?) {
+    printError(
+        "Waiting for "
+            + (holder.map { "\($0.command) (pid \($0.pid))" } ?? "another process")
+            + " to finish changing this Mac's notes — up to \(Int(WriterLock.defaultPatience)) s."
+    )
 }
 
 func printError(_ message: String) {

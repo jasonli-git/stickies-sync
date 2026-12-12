@@ -64,7 +64,13 @@ italics; it is not repeated here.
       it was refused with 257, and listing raised a consent prompt), and how soon
       watch mode's folder watcher starts the next pass once a file lands. Needs
       the M8 build installed and Full Disk Access granted again.
-- [ ] **Lock the container between processes** (*Lock the container…*).
+- [x] **Lock the container between processes** (*Lock the container…*).
+      Done 2026-12-12 (#69). `WriterLock`, a `flock` in Application Support, held
+      per sync pass and by `scan`, `import`, `restore` and each `watch` scan;
+      waiters wait 30 s, then refuse naming the holder. Checked with real
+      processes: two `sync`s at once, a `scan` behind a held lock, a hung holder,
+      and the agent's watch loop failing once and recovering. 6 tests, 299 in
+      total.
 - [ ] **Notice an interrupted apply** — a sentinel sharing the lock (*Notice an
       apply…*).
 - [ ] **Assert that syncing is current** — a `doctor` check on the age of the

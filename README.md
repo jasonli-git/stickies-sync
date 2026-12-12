@@ -148,6 +148,12 @@ typing in it. The container is copied to
 restored if the write fails. Add `--replace` to delete notes the archive does not
 contain, or `--dry-run` to see what would change.
 
+There is no need to stop the agent before running a command by hand. Commands
+that change your notes or the sync database take turns: if the agent is
+mid-pass, the command says it is waiting and goes ahead when the pass ends,
+usually within seconds. After 30 seconds it gives up, changes nothing, and names
+the process it was waiting for.
+
 All three commands report anything in the container they could not read on
 standard error, and exit non-zero when that would mean losing a note.
 

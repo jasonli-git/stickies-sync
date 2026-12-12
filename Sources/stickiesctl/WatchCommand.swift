@@ -68,7 +68,11 @@ private final class ScanRunner: @unchecked Sendable {
     /// long-running watch.
     func run(label: String?) {
         do {
-            let (changes, snapshot) = try options.reconcile(replica)
+            // Quietly: the agent's own apply is what usually wakes this, and
+            // waiting it out is the point.
+            let (changes, snapshot) = try options.exclusively(whileWaiting: nil) {
+                try options.reconcile(replica)
+            }
             guard !changes.isEmpty || label != nil else { return }
 
             if let label { print("[\(label)]") }

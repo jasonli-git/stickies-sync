@@ -22,8 +22,10 @@ struct ScanCommand: ParsableCommand {
 
     func run() throws {
         let replica = try container.openReplica()
-        let (changes, snapshot) = try reportingRefusal(command: "scan") {
-            try container.reconcile(replica, confirmingLargeChange: confirmLargeChange)
+        let (changes, snapshot) = try container.exclusively {
+            try reportingRefusal(command: "scan") {
+                try container.reconcile(replica, confirmingLargeChange: confirmLargeChange)
+            }
         }
 
         print(Self.render(changes, deviceName: replica.deviceName))

@@ -185,14 +185,26 @@ happens: a change, a warning, or a failed pass, each said once when it starts an
 once when it clears. Past 5 MB the log is copied to `StickiesSync.log.1`, which
 replaces any older copy, and emptied, so at most two files' worth is kept.
 
-If Stickies' container suddenly reads as empty while notes were there before, no
-deletion is recorded or synced. That is far more often a permission or a macOS
-change than a user deleting everything (`stickiesctl doctor` says which). If you
-really did delete your last note, confirm it once:
+Two kinds of change are held back rather than synced, because they look like a
+container that was replaced rather than edited:
+
+- **The container suddenly reads as empty** while notes were there before. That
+  is far more often a permission or a macOS change than a user deleting
+  everything; `stickiesctl doctor` says which.
+- **One pass would change the text of, or delete, more than half your notes** —
+  at least five. That is what a Time Machine restore of the container looks
+  like, and syncing it would put older text over newer on every other Mac. A
+  Stickies re-save that leaves the text alone does not count.
+
+Nothing is recorded or synced, and the message names every note at stake. If the
+change really was yours, confirm it once:
 
 ```bash
-stickiesctl sync --accept-empty
+stickiesctl sync --confirm-large-change
 ```
+
+The running agent never confirms on its own, so editing most of your notes while
+it is stopped needs this once too.
 
 **If that folder is in iCloud Drive, right-click it in Finder and choose "Keep
 Downloaded", on every Mac.** With Optimize Mac Storage on — which is the default —

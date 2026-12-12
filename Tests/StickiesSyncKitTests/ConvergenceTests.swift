@@ -785,12 +785,44 @@ struct ConvergenceTests {
 
             a.clock.advance()
             try a.deleteNote("A0000000-0000-0000-0000-000000000001")
-            _ = try a.service.syncOnce(acceptingEmpty: true)
+            _ = try a.service.syncOnce(confirmingLargeChange: true)
             try settle(a, b)
 
             #expect(try b.notes().isEmpty)
             // And later passes on the emptied Mac are ordinary again.
             #expect(try a.sync().didAnything == false)
+        }
+    }
+
+    // MARK: - A change too large to be an edit
+
+    @Test("A restored container does not put older text over newer on the other Mac")
+    func restoreDoesNotPropagate() throws {
+        try SimulatedMac.pair { a, b, _ in
+            let ids = (1...6).map { "A0000000-0000-0000-0000-00000000000\($0)" }
+            for id in ids { try a.writeNote(id, text: "Old \(id.suffix(1))") }
+            try settle(a, b)
+
+            // Edited the way a person does with the agent running: one note,
+            // then a pass. All six at once would itself be refused.
+            for id in ids {
+                a.clock.advance()
+                try a.writeNote(id, text: "New \(id.suffix(1))")
+                _ = try a.sync()
+            }
+            try settle(a, b)
+            #expect(try b.texts().allSatisfy { $0.hasPrefix("New") })
+
+            // Time Machine puts the old container back on A.
+            a.clock.advance()
+            for id in ids { try a.writeNote(id, text: "Old \(id.suffix(1))") }
+
+            #expect(throws: Replica.ReconcileRefusal.self) {
+                try a.sync()
+            }
+            _ = try b.sync()
+
+            #expect(try b.texts().allSatisfy { $0.hasPrefix("New") })
         }
     }
 }

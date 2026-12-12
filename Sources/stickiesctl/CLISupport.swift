@@ -79,14 +79,15 @@ struct ContainerOptions: ParsableArguments {
     /// store and the engine meet.
     func reconcile(
         _ replica: Replica,
-        acceptingEmpty: Bool = false
+        confirmingLargeChange: Bool = false
     ) throws -> (changes: [NoteChange], snapshot: StickiesSnapshot) {
         let snapshot = try StickiesReader.forHome(home).read()
         return (
             try replica.reconcile(
                 with: snapshot.notes,
                 presentButUnreadable: snapshot.unreadableNoteIDs,
-                acceptingEmpty: acceptingEmpty
+                confirmingLargeChange: confirmingLargeChange,
+                readingText: \.plainText
             ),
             snapshot
         )
@@ -99,9 +100,14 @@ extension Replica.ReconcileRefusal {
     func remedy(command: String) -> String {
         switch self {
         case .containerReadAsEmpty:
-            "If every note really was deleted, run `stickiesctl \(command) --accept-empty` once to "
+            "If every note really was deleted, run `stickiesctl \(command) --confirm-large-change` once to "
                 + "record it. If not, run `stickiesctl doctor`: the usual cause is a permission, "
                 + "such as the Full Disk Access macOS 27 requires."
+        case .changeTooLarge:
+            "If you made these changes yourself, run `stickiesctl \(command) --confirm-large-change` once "
+                + "to record them. If the container was restored or replaced, put back what you expect "
+                + "first — `stickiesctl history <id>` shows what each note held, and `restore` puts a "
+                + "version back."
         }
     }
 }

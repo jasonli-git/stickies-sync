@@ -215,7 +215,7 @@ struct ReplicaTests {
         _ = try replica.reconcile(with: [try note("17")])
         clock.advance()
         // The only note going is the empty-container case; confirmed, as a person would.
-        _ = try replica.reconcile(with: [], acceptingEmpty: true)
+        _ = try replica.reconcile(with: [], confirmingLargeChange: true)
         clock.advance()
 
         let change = try #require(try replica.reconcile(with: [try note("17")]).first)
@@ -301,7 +301,7 @@ struct ReplicaTests {
         _ = try replica.reconcile(with: [try note("17", text: "Do not lose me")])
         clock.advance()
         // The only note going is the empty-container case; confirmed, as a person would.
-        _ = try replica.reconcile(with: [], acceptingEmpty: true)
+        _ = try replica.reconcile(with: [], confirmingLargeChange: true)
 
         let versions = try replica.versions(of: try stickyID("17"))
 
@@ -318,7 +318,7 @@ struct ReplicaTests {
         _ = try replica.reconcile(with: [original])
         clock.advance()
         // The only note going is the empty-container case; confirmed, as a person would.
-        _ = try replica.reconcile(with: [], acceptingEmpty: true)
+        _ = try replica.reconcile(with: [], confirmingLargeChange: true)
 
         // SPEC.md F8: a deletion is a tombstone with recoverable content, not an
         // erasure.
@@ -359,7 +359,7 @@ struct ReplicaTests {
         _ = try replica.reconcile(with: [try note("17"), try note("18")])
         clock.advance()
 
-        let changes = try replica.reconcile(with: [], acceptingEmpty: true)
+        let changes = try replica.reconcile(with: [], confirmingLargeChange: true)
 
         #expect(changes.map(\.kind) == [.deleted, .deleted])
         #expect(try replica.recoverableDeletedNotes().count == 2)
@@ -371,7 +371,7 @@ struct ReplicaTests {
         let replica = try makeReplica(clock: clock)
         _ = try replica.reconcile(with: [try note("17")])
         clock.advance()
-        _ = try replica.reconcile(with: [], acceptingEmpty: true)
+        _ = try replica.reconcile(with: [], confirmingLargeChange: true)
         clock.advance()
 
         // Nothing live is at stake, so there is nothing to refuse — otherwise a
@@ -395,6 +395,158 @@ struct ReplicaTests {
         )
         #expect(changes.isEmpty)
         #expect(try replica.knownNotes().allSatisfy { !$0.isDeleted })
+    }
+
+    // MARK: - A change too large to be an edit
+
+    /// Stands in for AppKit's RTF reader, which this target cannot load: the
+    /// rich text's bytes are the text. A note whose package gains an attachment
+    /// therefore changes its bytes without changing its text — the shape of
+    /// Stickies re-saving a note it was handed.
+    private let readText: (NotePackage) -> String? = { String(decoding: $0.richText, as: UTF8.self) }
+
+    private func ids(_ range: ClosedRange<Int>) -> [String] { range.map(String.init) }
+
+    private func seeded(_ count: Int, clock: TestClock) throws -> Replica {
+        let replica = try makeReplica(clock: clock)
+        _ = try replica.reconcile(with: try ids(1...count).map { try note($0, text: "v1 \($0)") })
+        clock.advance()
+        return replica
+    }
+
+    @Test("Rewriting the text of more than half the notes is refused, and nothing is recorded")
+    func wholesaleRewriteIsRefused() throws {
+        let clock = TestClock()
+        let replica = try seeded(8, clock: clock)
+        let before = try replica.knownNotes()
+
+        // What a Time Machine restore of the container reads as: every note
+        // edited at once, to older text.
+        let restored = try ids(1...5).map { try note($0, text: "older \($0)") }
+            + ids(6...8).map { try note($0, text: "v1 \($0)") }
+
+        #expect(
+            throws: Replica.ReconcileRefusal.changeTooLarge(
+                overwriting: try ids(1...5).map(stickyID),
+                deleting: [],
+                liveNotes: 8
+            )
+        ) {
+            try replica.reconcile(with: restored, readingText: readText)
+        }
+        #expect(try replica.knownNotes() == before)
+        #expect(try replica.versions(of: try stickyID("1")).count == 1)
+    }
+
+    @Test("Exactly half is not more than half")
+    func halfIsAllowed() throws {
+        let clock = TestClock()
+        let replica = try seeded(10, clock: clock)
+
+        let edited = try ids(1...5).map { try note($0, text: "v2 \($0)") }
+            + ids(6...10).map { try note($0, text: "v1 \($0)") }
+
+        #expect(try replica.reconcile(with: edited, readingText: readText).count == 5)
+    }
+
+    @Test("Below the minimum nothing is refused, however large the share")
+    func smallContainersAreNeverStopped() throws {
+        let clock = TestClock()
+        let replica = try seeded(4, clock: clock)
+
+        // Every note in a four-note container: all of it, and still just
+        // someone editing.
+        let edited = try ids(1...4).map { try note($0, text: "v2 \($0)") }
+
+        #expect(try replica.reconcile(with: edited, readingText: readText).count == 4)
+    }
+
+    @Test("Deletions count toward the share alongside rewrites")
+    func deletionsAndRewritesAddUp() throws {
+        let clock = TestClock()
+        let replica = try seeded(10, clock: clock)
+
+        // Three rewritten, three gone, four untouched: six of ten.
+        let after = try ids(1...3).map { try note($0, text: "v2 \($0)") }
+            + ids(7...10).map { try note($0, text: "v1 \($0)") }
+
+        #expect(
+            throws: Replica.ReconcileRefusal.changeTooLarge(
+                overwriting: try ids(1...3).map(stickyID),
+                deleting: try ids(4...6).map(stickyID),
+                liveNotes: 10
+            )
+        ) {
+            try replica.reconcile(with: after, readingText: readText)
+        }
+    }
+
+    @Test("A package re-saved with the same text does not count")
+    func resavesAreNotRewrites() throws {
+        let clock = TestClock()
+        let replica = try seeded(6, clock: clock)
+
+        let resaved = try ids(1...6).map {
+            try note($0, text: "v1 \($0)", attachments: ["resaved": Data("by Stickies".utf8)])
+        }
+
+        // Still recorded as edits — the bytes did change — but not as a
+        // wholesale rewrite, which is what a first pairing would otherwise
+        // trip over on the Mac that just received everything.
+        #expect(try replica.reconcile(with: resaved, readingText: readText).count == 6)
+    }
+
+    @Test("Without a text reader any byte change counts, which refuses more and never less")
+    func noReaderIsTheStricterReading() throws {
+        let clock = TestClock()
+        let replica = try seeded(6, clock: clock)
+
+        let resaved = try ids(1...6).map {
+            try note($0, text: "v1 \($0)", attachments: ["resaved": Data("by Stickies".utf8)])
+        }
+
+        #expect(throws: Replica.ReconcileRefusal.self) {
+            try replica.reconcile(with: resaved)
+        }
+    }
+
+    @Test("New notes do not count: adding overwrites nothing anywhere")
+    func additionsAreNotAtStake() throws {
+        let clock = TestClock()
+        let replica = try seeded(2, clock: clock)
+
+        let grown = try ids(1...12).map { try note($0, text: "v1 \($0)") }
+
+        #expect(try replica.reconcile(with: grown, readingText: readText).count == 10)
+    }
+
+    @Test("A confirmed large change is recorded in full")
+    func confirmedLargeChangeIsRecorded() throws {
+        let clock = TestClock()
+        let replica = try seeded(8, clock: clock)
+
+        let edited = try ids(1...8).map { try note($0, text: "v2 \($0)") }
+        let changes = try replica.reconcile(
+            with: edited,
+            confirmingLargeChange: true,
+            readingText: readText
+        )
+
+        #expect(changes.count == 8)
+        #expect(try replica.versions(of: try stickyID("1")).count == 2)
+    }
+
+    @Test("Confirming an empty container of many notes is not then refused as too large")
+    func confirmationCoversBothRefusals() throws {
+        let clock = TestClock()
+        let replica = try seeded(8, clock: clock)
+
+        // The empty container is the large change's special case, so one
+        // confirmation has to answer both — otherwise it could never be given.
+        let changes = try replica.reconcile(with: [], confirmingLargeChange: true, readingText: readText)
+
+        #expect(changes.count == 8)
+        #expect(changes.allSatisfy { $0.kind == .deleted })
     }
 
     @Test("Deleting some notes but not all is an ordinary pass")

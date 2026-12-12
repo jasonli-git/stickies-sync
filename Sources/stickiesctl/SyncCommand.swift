@@ -37,15 +37,15 @@ struct SyncCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp("Seconds between backstop passes when watching.", valueName: "seconds"))
     var interval: Double = 30
 
-    @Flag(name: .long, help: "Confirm that a container which now reads as empty really was emptied.")
-    var acceptEmpty = false
+    @Flag(name: .long, help: "Confirm a change too large to look like editing — an emptied container, or most notes rewritten at once.")
+    var confirmLargeChange = false
 
     func validate() throws {
         // Only a person can say the container really was emptied, and only about
         // the container in front of them now. A watching agent holding this would
         // accept every future empty read too — the case the refusal exists for.
-        if acceptEmpty && watch {
-            throw ValidationError("--accept-empty confirms one pass and cannot be combined with --watch")
+        if confirmLargeChange && watch {
+            throw ValidationError("--confirm-large-change confirms one pass and cannot be combined with --watch")
         }
     }
 
@@ -62,7 +62,7 @@ struct SyncCommand: ParsableCommand {
 
         guard watch else {
             let outcome = try reportingRefusal(command: "sync") {
-                try service.syncOnce(dryRun: dryRun, acceptingEmpty: acceptEmpty)
+                try service.syncOnce(dryRun: dryRun, confirmingLargeChange: confirmLargeChange)
             }
             print(Self.render(outcome, replica: replica))
             // Warnings were only ever printed by the watching loop, which left a

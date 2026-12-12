@@ -17,13 +17,13 @@ struct ScanCommand: ParsableCommand {
 
     @OptionGroup var container: ContainerOptions
 
-    @Flag(name: .long, help: "Confirm that a container which now reads as empty really was emptied.")
-    var acceptEmpty = false
+    @Flag(name: .long, help: "Confirm a change too large to look like editing — an emptied container, or most notes rewritten at once.")
+    var confirmLargeChange = false
 
     func run() throws {
         let replica = try container.openReplica()
         let (changes, snapshot) = try reportingRefusal(command: "scan") {
-            try container.reconcile(replica, acceptingEmpty: acceptEmpty)
+            try container.reconcile(replica, confirmingLargeChange: confirmLargeChange)
         }
 
         print(Self.render(changes, deviceName: replica.deviceName))

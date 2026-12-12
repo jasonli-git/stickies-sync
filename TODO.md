@@ -32,11 +32,14 @@ italics; it is not repeated here.
       that file. `LogBound`, 8 tests, 251 in total.
 - [x] **Refuse to tombstone a container that read as empty** (*Refuse to
       tombstone…*). Done 2026-12-12 (#63): `Replica.reconcile` throws
-      `ReconcileRefusal.containerReadAsEmpty`; `sync`/`scan --accept-empty` confirms
+      `ReconcileRefusal.containerReadAsEmpty`; `sync`/`scan --confirm-large-change` confirms
       a real emptying. 7 tests, 258 in total; three older tests that deleted a
       replica's only note now confirm it or keep a second note.
-- [ ] **Refuse a change too large to be an edit** — the share is a judgement call
-      to propose, not to guess (*Refuse a change too large…*).
+- [x] **Refuse a change too large to be an edit** — the share is a judgement call
+      to propose, not to guess (*Refuse a change too large…*). Done 2026-12-12
+      (#64): more than half the live notes and at least 5, counting text rewrites
+      and deletions; the threshold was the user's call. `--accept-empty` became
+      `--confirm-large-change`, which answers both refusals. 10 tests, 268 in total.
 - [ ] **Survive the loss or rollback of the replica** — an incarnation in the
       manifest, and a published high-water mark a database restore cannot rewind
       (*Survive the loss…*).

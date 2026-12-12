@@ -186,6 +186,10 @@ public final class Replica {
         /// present-but-unreadable — while the replica holds `liveNotes` that are
         /// not deleted.
         case containerReadAsEmpty(liveNotes: Int)
+        /// The pass would rewrite the text of `overwriting` and delete `deleting`
+        /// — together more than half of the `liveNotes` it began with, and at
+        /// least `Replica.largeChangeMinimum`.
+        case changeTooLarge(overwriting: [StickyID], deleting: [StickyID], liveNotes: Int)
 
         public var description: String {
             switch self {
@@ -194,9 +198,31 @@ public final class Replica {
                     + "Nothing was recorded as deleted and nothing was synced: a read that suddenly "
                     + "finds nothing is likelier to be a container this process can no longer see "
                     + "than a user who deleted everything"
+            case .changeTooLarge(let overwriting, let deleting, let liveNotes):
+                "this pass would change the text of \(overwriting.count) and delete \(deleting.count) "
+                    + "of the \(liveNotes) note(s) this Mac knew about — more than half at once, which is "
+                    + "what a restored or replaced container looks like rather than editing. Nothing was "
+                    + "recorded and nothing was synced."
+                    + Self.listing("Text changed", overwriting)
+                    + Self.listing("Deleted", deleting)
             }
         }
+
+        /// Names every note at stake, up to a point: the list is for checking
+        /// what happened, and past ten the count says enough.
+        private static func listing(_ heading: String, _ ids: [StickyID]) -> String {
+            guard !ids.isEmpty else { return "" }
+            let shown = ids.prefix(10).map(\.rawValue).joined(separator: ", ")
+            let more = ids.count > 10 ? ", and \(ids.count - 10) more" : ""
+            return "\n  \(heading): \(shown)\(more)"
+        }
     }
+
+    /// The smallest change `reconcile` will refuse as too large, however small
+    /// the container. Below it a person editing a handful of notes is never
+    /// stopped — three edits across four notes is more than half, and nothing
+    /// like a restore.
+    public static let largeChangeMinimum = 5
 
     /// Compares the container's notes against what the replica believed, records
     /// every difference, and returns them.
@@ -222,25 +248,43 @@ public final class Replica {
     /// moved or reset underneath — would record every note as deleted, and the
     /// next publish would have every other Mac delete them too. It is blunt on
     /// purpose: it cannot tell that case from a user who really did delete their
-    /// last note, so that user confirms it once with `acceptingEmpty`. It lives
-    /// here rather than in a caller because `scan` records deletions as surely
-    /// as `sync` does, and the next `sync` publishes whatever was recorded.
+    /// last note, so that user confirms it once with `confirmingLargeChange`. It
+    /// lives here rather than in a caller because `scan` records deletions as
+    /// surely as `sync` does, and the next `sync` publishes whatever was recorded.
+    ///
+    /// The empty container is the special case of a more general one: a pass
+    /// that would rewrite the text of, or delete, more than half the live notes
+    /// at once, and at least `largeChangeMinimum`, is refused with
+    /// `ReconcileRefusal.changeTooLarge`. A Time Machine restore of the container
+    /// does not read as empty; it reads as an edit to every note, and publishing
+    /// it would put older text over newer on every Mac. So would any wholesale
+    /// substitution. The whole pass is computed and then rolled back, so the
+    /// refusal can name every note at stake and the replica is left as it was.
+    ///
+    /// Only *text* counts, read through `readingText`. A package whose bytes
+    /// changed and whose text did not is Stickies re-saving a note it was just
+    /// handed — observed on 2026-12-12, one note republished 400 bytes to 392
+    /// after an apply — and a batch of those after a first pairing would
+    /// otherwise look exactly like a restore. The engine cannot parse rich text
+    /// itself (that needs AppKit), so the caller supplies the reader. Without
+    /// one, any byte change counts, which refuses more and never less.
     @discardableResult
     public func reconcile(
         with notes: [StickyNote],
         presentButUnreadable: Set<StickyID> = [],
-        acceptingEmpty: Bool = false
+        confirmingLargeChange: Bool = false,
+        readingText: ((NotePackage) -> String?)? = nil
     ) throws -> [NoteChange] {
         try database.transaction {
             let timestamp = now()
             var known = try knownNotesByID()
             var changes: [NoteChange] = []
+            let liveBefore = known.values.filter { !$0.isDeleted }.count
+            var overwriting: [StickyID] = []
+            var deleting: [StickyID] = []
 
-            if notes.isEmpty, presentButUnreadable.isEmpty, !acceptingEmpty {
-                let liveNotes = known.values.filter { !$0.isDeleted }.count
-                if liveNotes > 0 {
-                    throw ReconcileRefusal.containerReadAsEmpty(liveNotes: liveNotes)
-                }
+            if notes.isEmpty, presentButUnreadable.isEmpty, !confirmingLargeChange, liveBefore > 0 {
+                throw ReconcileRefusal.containerReadAsEmpty(liveNotes: liveBefore)
             }
 
             for note in notes.sorted(by: { $0.id < $1.id }) {
@@ -305,6 +349,14 @@ public final class Replica {
                     continue
                 }
 
+                // Read before this pass records its own version, so "before" is
+                // what the replica last held rather than what it is about to.
+                if kind == .edited, contentChanged,
+                   try textChanged(note, since: note.id, readingText: readingText)
+                {
+                    overwriting.append(note.id)
+                }
+
                 try upsertNote(note.id, digest: digest, isDeleted: false, origin: deviceID, at: timestamp)
                 let version = try bumpVersion(of: note.id, from: existing?.version)
                 try recordVersion(note.id, seq: version[deviceID], note: note, isDeletion: false, at: timestamp)
@@ -330,6 +382,7 @@ public final class Replica {
                 try upsertNote(id, digest: existing.digest, isDeleted: true, origin: deviceID, at: timestamp)
                 let version = try bumpVersion(of: id, from: existing.version)
                 try recordVersion(id, seq: version[deviceID], note: nil, isDeletion: true, at: timestamp)
+                deleting.append(id)
 
                 changes.append(
                     NoteChange(
@@ -343,11 +396,39 @@ public final class Replica {
                 )
             }
 
+            // Thrown from inside the transaction, so everything above is rolled
+            // back: the refusal names what the pass would have done, and none
+            // of it is recorded.
+            let atStake = overwriting.count + deleting.count
+            if !confirmingLargeChange, atStake >= Self.largeChangeMinimum, atStake * 2 > liveBefore {
+                throw ReconcileRefusal.changeTooLarge(
+                    overwriting: overwriting,
+                    deleting: deleting,
+                    liveNotes: liveBefore
+                )
+            }
+
             for change in changes {
                 try pruneVersions(of: change.id)
             }
             return changes
         }
+    }
+
+    /// Whether `note` says something different from the newest version the
+    /// replica holds of it. With no reader, or no version to compare, or text
+    /// that will not parse, the answer is yes: unsure counts as changed.
+    private func textChanged(
+        _ note: StickyNote,
+        since id: StickyID,
+        readingText: ((NotePackage) -> String?)?
+    ) throws -> Bool {
+        guard let readingText,
+              let previous = try newestRecoverableVersion(of: id)?.note,
+              let before = readingText(previous.package),
+              let after = readingText(note.package)
+        else { return true }
+        return before != after
     }
 
     // MARK: - Integrating a peer's version

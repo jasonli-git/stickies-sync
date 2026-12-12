@@ -194,7 +194,7 @@ extension ContainerReport {
             return Diagnostic(
                 name: name,
                 status: .warning,
-                detail: "running and frontmost — the user is likely typing, so writes must wait"
+                detail: "running and in front — writes wait while this Mac is in use, and go ahead once it has been idle for 2 minutes"
             )
         }
     }

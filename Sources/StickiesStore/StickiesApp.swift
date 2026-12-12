@@ -5,9 +5,9 @@ import AppKit
 /// This drives the write path: Stickies keeps every note open as an autosaving
 /// `NSDocument` and never reloads from disk, so anything written while it runs
 /// is overwritten by its next autosave. `frontmost` narrows that further — a
-/// frontmost Stickies means the user is probably typing, and quitting it out
-/// from under them is not acceptable (see the user-experience section of
-/// SPEC.md).
+/// frontmost Stickies on a Mac used in the last two minutes means the user may
+/// be typing, and quitting it out from under them is not acceptable (see the
+/// user-experience section of SPEC.md, and `ApplyCoordinator.isInUse`).
 public enum StickiesRunState: Equatable, Sendable {
     case notRunning
     case running(frontmost: Bool)

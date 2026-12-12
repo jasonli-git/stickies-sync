@@ -2,7 +2,7 @@ import Foundation
 
 /// One process at a time may change this Mac's notes or its sync database.
 ///
-/// Every guard `ApplyCoordinator` has — the frontmost check, quitting and
+/// Every guard `ApplyCoordinator` has — the in-use check, quitting and
 /// relaunching only what it quit — works within one process, so a hand-run
 /// `stickiesctl import` and the installed agent could both be inside an apply at
 /// once, each having quit Stickies and each writing. A scan reading the container

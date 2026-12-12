@@ -42,7 +42,8 @@ on, and it is tracked in [ROADMAP.md](ROADMAP.md).
   deleted note included.
 - **Safe write-back** *(built)* — `stickiesctl import` quits Stickies, writes,
   and relaunches it, because Stickies overwrites its files from memory while
-  running. It refuses while Stickies is frontmost, never relaunches an app you
+  running. It waits while you are using Stickies — in front, with the keyboard
+  or mouse used in the last two minutes — never relaunches an app you
   closed yourself, copies the container to a backup first, and restores that
   backup if the write fails.
 - **Fidelity** *(built)* — text, rich formatting, embedded attachments, all four
@@ -158,8 +159,8 @@ swift run stickiesctl import notes.plist
 `export` writes an XML property list holding every note's package bytes and
 window state unchanged. `import` writes such an archive back: it quits Stickies
 first, since Stickies overwrites its files from memory while running, then
-relaunches it — but never while Stickies is frontmost, because that means you are
-typing in it. The container is copied to
+relaunches it — but never while Stickies is in front and the Mac has been used in
+the last two minutes, because you may be typing in it. The container is copied to
 `~/Library/Application Support/StickiesSync/Backups/` before every write and
 restored if the write fails. Add `--replace` to delete notes the archive does not
 contain, or `--dry-run` to see what would change.

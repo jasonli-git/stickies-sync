@@ -7,11 +7,13 @@ Working list for the current milestone. Longer-horizon items live in
 
 Milestone 8 — Trustworthy unattended — released as 1.0.0-rc.1 and installed on
 both Macs (2026-12-12). Current focus: the field run below, which gates 1.0.0.
-Four changes have landed since the candidate and ship in the 1.0.0 build: the
+Five changes have landed since the candidate and ship in the 1.0.0 build: the
 one-line log reason, syncing on a Mac that has never opened Stickies (#75), the
-failure notification (#76), and conflict copies with visible controls (#77). To resume: check `doctor` on both Macs, make an
-edit on each, and once a few days have passed unattended, build 1.0.0 and
-reinstall it on both (re-granting Full Disk Access).
+failure notification (#76), conflict copies with visible controls (#77), and
+applying while Stickies is in front on an idle Mac (#78). To resume: check
+`doctor` on both Macs, make an edit on each, and once a few days have passed
+unattended, build 1.0.0 and reinstall it on both (re-granting Full Disk
+Access).
 
 ## Open
 
@@ -152,6 +154,14 @@ italics; it is not repeated here.
       `fix/conflict-copy-palette`: copies use Stickies' own Pink, all four
       colours, read from the two copies after recolouring them in Stickies. 1
       new test, 2 tightened. Ships in the next build.
+- [x] **A Mac with Stickies in front receives nothing** — found 2026-12-12: the
+      MacBook took none of the mini's changes until Stickies was quit; its log
+      held eight onsets of "nothing applied: Stickies is frontmost". Frontmost
+      was standing in for "typing", and Stickies stays in front on an idle Mac.
+      Fixed 2026-12-12 (#78), on `fix/idle-not-frontmost`, with SPEC.md's blink
+      rule changed at the user's request: an apply waits only while Stickies is
+      in front and the Mac was used in the last two minutes. 3 new tests.
+      Ships in the next build.
 
 ### After 1.0.0
 

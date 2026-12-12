@@ -10,7 +10,8 @@ struct ImportCommand: ParsableCommand {
         discussion: """
             Stickies overwrites its files from memory while running, so an \
             import quits it, writes, and relaunches it — but never while it is \
-            frontmost, since that means you are typing in it. The container is \
+            in front and this Mac has been used in the last two minutes, since \
+            you may be typing in it. The container is \
             copied to a backup first and restored if the write fails.
 
             By default the notes in the archive are added or overwritten and \

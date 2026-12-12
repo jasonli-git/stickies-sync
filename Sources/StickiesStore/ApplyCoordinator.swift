@@ -29,8 +29,9 @@ public struct ApplyOutcome: Hashable, Sendable {
 }
 
 public enum ApplyRefusal: Error, Equatable, CustomStringConvertible {
-    /// The user is typing in Stickies. Nothing was done.
-    case stickiesIsFrontmost
+    /// Stickies is in front and this Mac was used within `inUseWindow`: the
+    /// user may be typing in it. Nothing was done (#78).
+    case stickiesInUse
     /// The request would write over or delete a note whose existing package
     /// could not be read — content we would destroy without ever having seen it.
     /// Nothing was written; Stickies is as it was.
@@ -54,8 +55,10 @@ public enum ApplyRefusal: Error, Equatable, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .stickiesIsFrontmost:
-            "Stickies is frontmost — you are probably typing in it, so nothing was changed"
+        case .stickiesInUse:
+            "Stickies is in front and this Mac is in use — you may be typing in it, so nothing was changed; "
+                + "it goes ahead once the Mac has been idle for \(Int(ApplyCoordinator.inUseWindow / 60)) minutes "
+                + "or Stickies is not in front"
         case .wouldTouchUnreadableNotes(let reasons):
             "these notes cannot be read, so overwriting or deleting them would destroy "
                 + "content never seen; nothing was written:\n  " + reasons.joined(separator: "\n  ")
@@ -81,11 +84,11 @@ public enum ApplyRefusal: Error, Equatable, CustomStringConvertible {
 /// The order of operations is the whole design, and it is not the obvious one.
 /// Stickies autosaves as it quits, so the container is only current *after* it
 /// has gone — which means reading and backing up have to happen after the quit,
-/// not before. Only the frontmost check runs first, because it is the one
+/// not before. Only the in-use check runs first, because it is the one
 /// refusal worth making without disturbing anything.
 ///
 /// ```
-/// frontmost?  -> refuse, nothing touched
+/// in use?     -> refuse, nothing touched
 /// quit Stickies (it flushes its notes on the way out)
 /// read + validate  -> refuse: relaunch first, leave the Mac as we found it
 /// back up the container
@@ -94,6 +97,21 @@ public enum ApplyRefusal: Error, Equatable, CustomStringConvertible {
 /// ```
 public struct ApplyCoordinator {
     public static let defaultQuitTimeout: TimeInterval = 10
+
+    /// How recently the keyboard or mouse must have been used for a frontmost
+    /// Stickies to count as in use (#78). Long enough to cover a pause to think
+    /// mid-sentence; short enough that a Mac left with Stickies in front
+    /// receives notes within minutes rather than never.
+    public static let inUseWindow: TimeInterval = 120
+
+    /// Whether quitting Stickies now would interrupt someone using it. Front
+    /// and recently used, or front and the idle time unreadable — the old rule,
+    /// kept as the fallback because it can only ever wait too long.
+    public static func isInUse(_ state: StickiesRunState, secondsSinceInput: TimeInterval?) -> Bool {
+        guard case .running(frontmost: true) = state else { return false }
+        guard let idle = secondsSinceInput else { return true }
+        return idle < inUseWindow
+    }
     public static let defaultBackupRetention = 10
 
     private let directory: StickiesDirectory
@@ -164,8 +182,8 @@ public struct ApplyCoordinator {
             return outcome
         }
 
-        if case .running(frontmost: true) = processControl.runState() {
-            throw ApplyRefusal.stickiesIsFrontmost
+        if Self.isInUse(processControl.runState(), secondsSinceInput: processControl.secondsSinceInput()) {
+            throw ApplyRefusal.stickiesInUse
         }
 
         // Ownership: only relaunch what we quit, so an app the user closed

@@ -54,9 +54,14 @@ experience is that Stickies simply matches across their Macs.
   Stickies, writing, and relaunching it. Notes vanish and reappear in place,
   once, for about a second. Pending changes are coalesced so ten incoming notes
   cause one blink, not ten.
-- **The blink never interrupts.** StickiesSync will not quit Stickies while it
-  is the frontmost application — that means the user is typing in it. Changes
-  wait until they look away.
+- **The blink never interrupts.** StickiesSync will not quit Stickies while the
+  user is using it: Stickies is the frontmost application *and* the keyboard or
+  mouse has been used in the last two minutes. Frontmost alone is not enough —
+  Stickies stays in front whenever it was the last app clicked, including on a
+  Mac nobody is touching, and waiting for that to change would stop a Mac
+  receiving notes indefinitely. Changes wait until the Mac has been idle for two
+  minutes or Stickies is no longer in front. If the time since the last input
+  cannot be read, a frontmost Stickies is treated as in use.
 - **Conflicts become a second sticky.** When the same note was edited on two
   Macs since they last spoke, one version stays in place and the other appears
   as a new sticky marked as a conflict copy. The user resolves it by reading
@@ -133,7 +138,7 @@ autosaving `NSDocument` and has no mechanism for noticing that a file changed
 underneath it. A file written while Stickies runs is overwritten by the next
 autosave, and may corrupt the shared state file. Every design here follows from
 that: the reason for the quit/relaunch cycle, the reason writes are batched, the
-reason the frontmost check exists, and the reason a backup precedes every write.
+reason the in-use check exists, and the reason a backup precedes every write.
 Any future contributor tempted to "just write the file" should read this
 paragraph twice.
 

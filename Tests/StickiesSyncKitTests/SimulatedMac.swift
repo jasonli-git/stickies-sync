@@ -16,6 +16,7 @@ struct ClosedStickies: StickiesProcessControlling {
     func runState() -> StickiesRunState { .notRunning }
     func quit(within timeout: TimeInterval) -> Bool { true }
     func launch() throws {}
+    func secondsSinceInput() -> TimeInterval? { nil }
 }
 
 /// A clock the test advances by hand. The conflict tiebreak reads timestamps, so

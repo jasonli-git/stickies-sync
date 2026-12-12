@@ -12,6 +12,8 @@ final class FakeProcessControl: StickiesProcessControlling, @unchecked Sendable 
     /// with unsaved changes and a sheet up behaves this way.
     private let refusesToQuit: Bool
     private let launchError: (any Error)?
+    /// `nil` is "cannot be read", which the coordinator treats as in use.
+    private let idle: TimeInterval?
 
     /// Called as Stickies is asked to quit, before it does.
     var onQuit: (() -> Void)?
@@ -22,8 +24,10 @@ final class FakeProcessControl: StickiesProcessControlling, @unchecked Sendable 
     init(
         state: StickiesRunState = .notRunning,
         refusesToQuit: Bool = false,
-        launchError: (any Error)? = nil
+        launchError: (any Error)? = nil,
+        secondsSinceInput: TimeInterval? = nil
     ) {
+        self.idle = secondsSinceInput
         self.state = state
         self.refusesToQuit = refusesToQuit
         self.launchError = launchError
@@ -37,6 +41,8 @@ final class FakeProcessControl: StickiesProcessControlling, @unchecked Sendable 
     func runState() -> StickiesRunState {
         lock.withLock { state }
     }
+
+    func secondsSinceInput() -> TimeInterval? { idle }
 
     func quit(within timeout: TimeInterval) -> Bool {
         onQuit?()

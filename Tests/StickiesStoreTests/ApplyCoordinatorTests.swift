@@ -27,13 +27,13 @@ struct ApplyCoordinatorTests {
 
     // MARK: - The three guards
 
-    @Test("Refuses while Stickies is frontmost, without quitting or writing")
-    func refusesWhileFrontmost() throws {
+    @Test("Refuses while Stickies is in front and the Mac is in use, without quitting or writing")
+    func refusesWhileInUse() throws {
         try SyntheticHome.run { home in
             try home.createContainer()
-            let control = FakeProcessControl(state: .running(frontmost: true))
+            let control = FakeProcessControl(state: .running(frontmost: true), secondsSinceInput: 5)
 
-            #expect(throws: ApplyRefusal.stickiesIsFrontmost) {
+            #expect(throws: ApplyRefusal.stickiesInUse) {
                 try home.coordinator(processControl: control)
                     .apply(ApplyRequest(notes: [try incoming("17")]))
             }
@@ -303,6 +303,49 @@ struct ApplyCoordinatorTests {
             #expect(try home.containerContents() == before)
             #expect(outcome.warnings.contains { $0.contains("would quit it first") })
         }
+    }
+
+    @Test("A frontmost Stickies on a Mac nobody has touched for two minutes is written to (#78)")
+    func appliesWhenFrontmostButIdle() throws {
+        try SyntheticHome.run { home in
+            try home.createContainer()
+            let control = FakeProcessControl(state: .running(frontmost: true), secondsSinceInput: 121)
+
+            let outcome = try home.coordinator(processControl: control)
+                .apply(ApplyRequest(notes: [try incoming("17")]))
+
+            // Found on 2026-12-12: the MacBook received nothing for as long as
+            // Stickies stayed the last app clicked, with nobody at it.
+            #expect(outcome.written.count == 1)
+            #expect(control.quitCallCount == 1)
+            #expect(outcome.didRelaunchStickies)
+        }
+    }
+
+    @Test("A frontmost Stickies whose idle time cannot be read is treated as in use")
+    func unreadableIdleWaits() throws {
+        try SyntheticHome.run { home in
+            try home.createContainer()
+            let control = FakeProcessControl(state: .running(frontmost: true), secondsSinceInput: nil)
+
+            #expect(throws: ApplyRefusal.stickiesInUse) {
+                try home.coordinator(processControl: control)
+                    .apply(ApplyRequest(notes: [try incoming("17")]))
+            }
+            #expect(control.quitCallCount == 0)
+        }
+    }
+
+    @Test("In use means in front and recently used; neither alone is enough")
+    func inUseRule() {
+        let window = ApplyCoordinator.inUseWindow
+        #expect(window == 120)
+        #expect(ApplyCoordinator.isInUse(.running(frontmost: true), secondsSinceInput: 0))
+        #expect(ApplyCoordinator.isInUse(.running(frontmost: true), secondsSinceInput: window - 1))
+        #expect(!ApplyCoordinator.isInUse(.running(frontmost: true), secondsSinceInput: window))
+        #expect(ApplyCoordinator.isInUse(.running(frontmost: true), secondsSinceInput: nil))
+        #expect(!ApplyCoordinator.isInUse(.running(frontmost: false), secondsSinceInput: 0))
+        #expect(!ApplyCoordinator.isInUse(.notRunning, secondsSinceInput: 0))
     }
 
     @Test("An empty request does nothing at all")

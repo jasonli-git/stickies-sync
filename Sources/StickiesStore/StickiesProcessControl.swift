@@ -1,4 +1,5 @@
 import AppKit
+import IOKit
 
 /// Control over the Stickies application itself.
 ///
@@ -16,6 +17,11 @@ public protocol StickiesProcessControlling: Sendable {
 
     /// Launches Stickies without bringing it to the front.
     func launch() throws
+
+    /// Seconds since the keyboard or mouse was last used on this Mac, or `nil`
+    /// if that cannot be read. Asked here because the only question it answers
+    /// is whether quitting Stickies now would interrupt someone using it (#78).
+    func secondsSinceInput() -> TimeInterval?
 }
 
 public struct StickiesProcessControl: StickiesProcessControlling {
@@ -43,6 +49,29 @@ public struct StickiesProcessControl: StickiesProcessControlling {
 
     public func runState() -> StickiesRunState {
         StickiesApp.runState()
+    }
+
+    /// The HID system's own idle counter, in nanoseconds: any key, click,
+    /// scroll or pointer movement resets it. Read from the I/O Registry, which
+    /// needs no privacy grant — unlike watching input events, which needs Input
+    /// Monitoring. Measured on 2026-12-12 under macOS 27 from a `launchd` job.
+    public func secondsSinceInput() -> TimeInterval? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard service != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(service) }
+        guard let property = IORegistryEntryCreateCFProperty(
+            service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0
+        )?.takeRetainedValue() else { return nil }
+
+        let nanoseconds: UInt64
+        if let number = property as? NSNumber {
+            nanoseconds = number.uint64Value
+        } else if let data = property as? Data, data.count == MemoryLayout<UInt64>.size {
+            nanoseconds = data.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }
+        } else {
+            return nil
+        }
+        return TimeInterval(nanoseconds) / 1_000_000_000
     }
 
     /// `terminate()` sends the same quit Apple Event the Quit menu item does, so

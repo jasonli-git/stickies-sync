@@ -839,13 +839,18 @@ struct ConvergenceTests {
 
     /// The same Mac, opening its replica afresh — after whatever was done to
     /// the file underneath it.
-    private func reopen(_ mac: SimulatedMac, in folder: URL) throws -> SimulatedMac {
+    private func reopen(
+        _ mac: SimulatedMac,
+        in folder: URL,
+        storage: any FolderStorage = FileProviderStorage()
+    ) throws -> SimulatedMac {
         try SimulatedMac(
             name: mac.name,
             root: folder.deletingLastPathComponent(),
             syncFolder: folder,
             vault: mac.vault,
-            clock: mac.clock
+            clock: mac.clock,
+            storage: storage
         )
     }
 
@@ -1073,6 +1078,7 @@ struct ConvergenceTests {
             try a.writeNote(lostNote, text: "Edited")
             let held = try a.sync()
             #expect(!held.published)
+            #expect(held.localChanges.isEmpty)
             #expect(held.warnings.contains { $0.hasPrefix("cannot read back what this Mac last published") })
 
             try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifest.path(percentEncoded: false))
@@ -1080,6 +1086,135 @@ struct ConvergenceTests {
             #expect(try a.sync().published)
             _ = try b.sync()
             #expect(try b.texts() == ["Edited"])
+        }
+    }
+
+    // MARK: - Files a file provider has evicted
+
+    private func pairInTheCloud(
+        _ body: (SimulatedMac, SimulatedMac, URL, SimulatedCloud, SimulatedCloud) throws -> Void
+    ) throws {
+        let cloudA = SimulatedCloud()
+        let cloudB = SimulatedCloud()
+        let shared = Vault.generate()
+        try SimulatedMac.pair(vaults: { (shared, shared) }, storage: (cloudA, cloudB)) { a, b, folder in
+            try body(a, b, folder, cloudA, cloudB)
+        }
+    }
+
+    @Test("An evicted record is asked for and reported as downloading, then arrives")
+    func evictedRecordIsFetched() throws {
+        try pairInTheCloud { a, b, _, _, cloudB in
+            try a.writeNote(lostNote, text: "In the cloud")
+            _ = try a.sync()
+
+            cloudB.evict("/devices/\(a.replica.deviceID.rawValue)/records/")
+            let first = try b.sync()
+
+            // Measured: under launchd an evicted file cannot be read at all,
+            // and read with `try?` it was a note that never arrived.
+            #expect(first.adopted.isEmpty)
+            #expect(first.warnings.contains { $0.contains("is not downloaded to this Mac yet; asked for it") })
+            #expect(cloudB.downloadsRequested.count == 1)
+
+            cloudB.landDownloads()
+            _ = try b.sync()
+            #expect(try b.texts() == ["In the cloud"])
+        }
+    }
+
+    @Test("An evicted manifest is reported, not taken for a Mac that does not exist")
+    func evictedPeerManifestIsFetched() throws {
+        try pairInTheCloud { a, b, _, _, cloudB in
+            try a.writeNote(lostNote, text: "Behind an evicted manifest")
+            _ = try a.sync()
+
+            cloudB.evict("/devices/\(a.replica.deviceID.rawValue)/manifest.plist")
+            let first = try b.sync()
+
+            #expect(first.peerNames.isEmpty)
+            #expect(first.warnings.contains {
+                $0.contains("published is not downloaded to this Mac; asked for it")
+            })
+            #expect(cloudB.downloadsRequested.count == 1)
+
+            cloudB.landDownloads()
+            let second = try b.sync()
+            #expect(second.peerNames == ["mac-a"])
+            #expect(try b.texts() == ["Behind an evicted manifest"])
+        }
+    }
+
+    @Test("An evicted publication of this Mac's own stops the pass until it arrives, and loses nothing")
+    func evictedOwnManifestWaits() throws {
+        try pairInTheCloud { a, b, folder, cloudA, _ in
+            try a.writeNote(lostNote, text: "Published")
+            try settle(a, b)
+
+            let manifest = folder.appending(path: "devices/\(a.replica.deviceID.rawValue)/manifest.plist")
+            let before = try Data(contentsOf: manifest)
+            cloudA.evict("/devices/\(a.replica.deviceID.rawValue)/manifest.plist")
+            a.clock.advance()
+            try a.writeNote(lostNote, text: "Edited while it was away")
+            let waiting = try a.sync()
+
+            // Found while building this: with #66 alone, an evicted own
+            // manifest read as unreadable on every pass under launchd, and the
+            // agent would never have published again.
+            #expect(!waiting.published)
+            #expect(waiting.localChanges.isEmpty)
+            #expect(waiting.warnings.contains { $0.hasPrefix("what this Mac last published is not downloaded") })
+            #expect(try Data(contentsOf: manifest) == before)
+
+            cloudA.landDownloads()
+            let resumed = try a.sync()
+            #expect(resumed.published && resumed.localChanges.count == 1)
+            _ = try b.sync()
+            #expect(try b.texts() == ["Edited while it was away"])
+        }
+    }
+
+    @Test("A restore whose evidence is evicted waits for it rather than forking")
+    func evictedEvidenceDoesNotFork() throws {
+        try pairInTheCloud { a, b, folder, _, _ in
+            let backup = folder.deletingLastPathComponent().appending(path: "backup", directoryHint: .isDirectory)
+            try a.writeNote(lostNote, text: "v0")
+            try settle(a, b)
+            try backUpReplica(of: a, to: backup)
+            a.clock.advance()
+            try a.writeNote(lostNote, text: "v1")
+            try settle(a, b)
+
+            try restoreReplica(of: a, from: backup)
+            let cloud = SimulatedCloud()
+            cloud.evict("/devices/\(a.replica.deviceID.rawValue)/records/")
+            let restored = try reopen(a, in: folder, storage: cloud)
+            restored.clock.advance()
+
+            let waiting = try restored.sync()
+            #expect(waiting.fork == nil && !waiting.published)
+            #expect(waiting.warnings.contains { $0.hasPrefix("a version this Mac published") })
+
+            cloud.landDownloads()
+            let caughtUp = try restored.sync()
+            #expect(caughtUp.fork == nil)
+            #expect(caughtUp.caughtUp.count == 1)
+            #expect(restored.replica.deviceID == a.replica.deviceID)
+        }
+    }
+
+    @Test("A file the provider will not fetch is reported as unreadable, never as absent")
+    func unfetchableFileIsUnreadable() throws {
+        try pairInTheCloud { a, b, _, _, cloudB in
+            try a.writeNote(lostNote, text: "Unreachable")
+            _ = try a.sync()
+
+            cloudB.evict("/devices/\(a.replica.deviceID.rawValue)/records/")
+            cloudB.refuseDownloads()
+            let outcome = try b.sync()
+
+            #expect(outcome.adopted.isEmpty)
+            #expect(outcome.warnings.contains { $0.contains("unreadably — not on this Mac, and asking for it failed") })
         }
     }
 }

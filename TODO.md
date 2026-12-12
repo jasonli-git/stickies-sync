@@ -50,8 +50,20 @@ italics; it is not repeated here.
       in total.
       Note: an own manifest that exists and will not read holds the publish
       (#66), but one that reads as *absent* is taken as never published — task 6
-      must make sure an evicted own manifest is never read as absent.
-- [ ] **Tell an evicted iCloud file from a missing one** (*Tell an evicted…*).
+      must make sure an evicted own manifest is never read as absent. Resolved by
+      #68: evicted reads as downloading, and the pass waits for it.
+- [x] **Tell an evicted iCloud file from a missing one** (*Tell an evicted…*).
+      Done 2026-12-12 (#68). Measured first: on macOS 27 an evicted file is
+      dataless under its own name, and the agent under `launchd` could not read
+      one at all. Every folder read now says data, absent, downloading or
+      unreadable; evicted files are asked for; this Mac's own publication away
+      makes the pass wait. Checked under `launchd` against real iCloud. 11 tests,
+      293 in total.
+- [ ] **Measure #68 with the installed agent** — that Full Disk Access lets
+      `~/bin/stickiesctl` request downloads under `launchd` (a fresh build without
+      it was refused with 257, and listing raised a consent prompt), and how soon
+      watch mode's folder watcher starts the next pass once a file lands. Needs
+      the M8 build installed and Full Disk Access granted again.
 - [ ] **Lock the container between processes** (*Lock the container…*).
 - [ ] **Notice an interrupted apply** — a sentinel sharing the lock (*Notice an
       apply…*).

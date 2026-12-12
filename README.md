@@ -213,11 +213,13 @@ notes are untouched simply catches up. Otherwise this Mac carries on as a new
 device and nothing is discarded: a note changed both before and after the
 restore keeps both versions, one as a conflict copy.
 
-**If that folder is in iCloud Drive, right-click it in Finder and choose "Keep
-Downloaded", on every Mac.** With Optimize Mac Storage on — which is the default —
-iCloud may evict files from it, and an evicted file is indistinguishable from a
-missing one to this tool. An evicted record means a note that never arrives; an
-evicted manifest means a Mac that silently stops appearing as a peer at all.
+If that folder is in iCloud Drive with Optimize Mac Storage on — the default —
+iCloud may remove files' contents from this Mac to save space. The agent notices,
+asks iCloud for them, says so in its log, and uses them on a later pass. Asking
+needs the same Full Disk Access as reading Stickies; if macOS refuses, the log
+says so rather than treating the files as gone. Choosing "Keep Downloaded" on the
+folder in Finder avoids the delay altogether, and is still worth doing with any
+other sync service, where this has not been tested.
 
 Nothing syncs until the Mac has a vault key. Create one on your first Mac with
 `vault init`; every other Mac gets it by pairing, which takes three commands and

@@ -1,14 +1,72 @@
 import Foundation
 import StickiesFormat
 
-/// One Mac's published manifest, as bytes, with the Mac that published it.
+/// What reading one file in the shared folder found.
+///
+/// Four answers rather than "bytes or nil", because a file provider can hold a
+/// file without its contents being on this Mac. iCloud Drive's Optimize Mac
+/// Storage does exactly that, and on macOS 27 the result is a *dataless* file:
+/// listed under its own name and size, with nothing behind it. Measured
+/// 2026-12-12: a process under `launchd` — the agent — cannot read one at all
+/// (`EDEADLK`, at once), because the system's default policy does not fault
+/// dataless files in; a shell started from an app may, and then reads it
+/// transparently. Read with `try?`, the agent saw every evicted file as absent.
+public enum FolderRead: Hashable, Sendable {
+    case data(Data)
+    case absent
+    /// Held by the file provider but not on this Mac. A download has been asked
+    /// for; the next pass will find it.
+    case downloading
+    /// There, and could not be read for some other reason.
+    case unreadable(String)
+}
+
+/// One Mac's published manifest, as it was read, with the Mac that published it.
 public struct PublishedManifest: Hashable, Sendable {
     public let device: DeviceID
-    public let bytes: Data
+    /// Never `.absent`: a device directory with no manifest yet is mid-copy and
+    /// is not listed at all.
+    public let contents: FolderRead
 
-    public init(device: DeviceID, bytes: Data) {
+    public init(device: DeviceID, contents: FolderRead) {
         self.device = device
-        self.bytes = bytes
+        self.contents = contents
+    }
+}
+
+/// How a file in the folder can be away from this Mac, and how to fetch it.
+///
+/// A seam for the tests as much as anything: the kernel sets the dataless flag
+/// and only a file provider can clear it, so nothing in a temporary directory
+/// can be made evicted for real.
+public protocol FolderStorage: Sendable {
+    /// Present by name, contents not on this Mac.
+    func isEvicted(_ url: URL) -> Bool
+    /// Asks the file provider to bring the contents down, without waiting.
+    func requestDownload(_ url: URL) throws
+}
+
+/// The real thing: the dataless flag, and iCloud's download request.
+///
+/// The flag rather than `URLUbiquitousItemDownloadingStatusKey`, which was
+/// measured going stale: it still said "not downloaded" after the contents had
+/// arrived. A download is asked for rather than the read allowed to fault the
+/// file in (`MaterializeDatalessFiles` in the agent's plist, or
+/// `setiopolicy_np` in the process), because a faulting read blocks the pass on
+/// the network one file at a time, and a requested download does not block at
+/// all. Measured from a `launchd` job: asked for, a 1 KB record was on disk
+/// within half a second.
+public struct FileProviderStorage: FolderStorage {
+    public init() {}
+
+    public func isEvicted(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path(percentEncoded: false), &info) == 0 else { return false }
+        return info.st_flags & UInt32(SF_DATALESS) != 0
+    }
+
+    public func requestDownload(_ url: URL) throws {
+        try FileManager.default.startDownloadingUbiquitousItem(at: url)
     }
 }
 
@@ -34,15 +92,15 @@ public protocol SyncTransport: Sendable {
     /// than failing the pass, so a single corrupt peer cannot stop the rest.
     func peerManifests(excluding device: DeviceID) throws -> [PublishedManifest]
 
-    /// Fetches one blob. `nil` when the peer's manifest advertises a record that
-    /// has not landed yet — normal on a folder the underlying syncer is still
-    /// copying.
-    func record(_ name: RecordName, from device: DeviceID) throws -> Data?
+    /// Fetches one blob. `.absent` when the peer's manifest advertises a record
+    /// that has not landed yet — normal on a folder the underlying syncer is
+    /// still copying.
+    func record(_ name: RecordName, from device: DeviceID) -> FolderRead
 
-    /// This device's own manifest as it last published it. `nil` when it has
-    /// never published; throws when it is there but cannot be read, which is
-    /// not the same thing and must not be treated as it.
-    func ownManifest() throws -> Data?
+    /// This device's own manifest as it last published it. `.absent` when it
+    /// has never published, which is not the same thing as any of the others
+    /// and must not be treated as them.
+    func ownManifest() -> FolderRead
 
     /// The same place, publishing as `device` — what a replica needs after it
     /// forks to a new identifier.
@@ -82,10 +140,12 @@ public struct FolderTransport: SyncTransport {
 
     private let root: URL
     private let device: DeviceID
+    private let storage: any FolderStorage
 
-    public init(root: URL, device: DeviceID) {
+    public init(root: URL, device: DeviceID, storage: any FolderStorage = FileProviderStorage()) {
         self.root = root
         self.device = device
+        self.storage = storage
     }
 
     /// `FileManager.default` rather than an injected one: the transport has to
@@ -174,27 +234,48 @@ public struct FolderTransport: SyncTransport {
         return names.sorted()
             .filter { !$0.hasPrefix(".") && $0 != device.rawValue }
             .compactMap { name in
-                // A manifest mid-copy is skipped rather than failing the pass:
-                // one unreadable peer must not stop the others syncing. Whether
-                // its *contents* make sense is the channel's business, not the
-                // transport's.
+                // A manifest not there yet is mid-copy and skipped; one that is
+                // there but evicted or unreadable is reported as such, never
+                // left out as though the Mac did not exist. Whether its
+                // *contents* make sense is the channel's business.
                 let peer = DeviceID(rawValue: name)
-                guard let data = try? Data(contentsOf: manifestURL(for: peer)) else { return nil }
-                return PublishedManifest(device: peer, bytes: data)
+                let contents = read(manifestURL(for: peer))
+                return contents == .absent ? nil : PublishedManifest(device: peer, contents: contents)
             }
     }
 
-    public func record(_ name: RecordName, from device: DeviceID) throws -> Data? {
-        try? Data(contentsOf: recordURL(name, from: device))
+    public func record(_ name: RecordName, from device: DeviceID) -> FolderRead {
+        read(recordURL(name, from: device))
     }
 
-    public func ownManifest() throws -> Data? {
-        let url = manifestURL(for: device)
-        guard fileManager.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
-        return try Data(contentsOf: url)
+    public func ownManifest() -> FolderRead {
+        read(manifestURL(for: device))
     }
 
     public func publishing(as device: DeviceID) -> any SyncTransport {
-        FolderTransport(root: root, device: device)
+        FolderTransport(root: root, device: device, storage: storage)
+    }
+
+    /// Every read of the folder goes through here, so no caller can mistake a
+    /// file that is away from this Mac for one that does not exist.
+    private func read(_ url: URL) -> FolderRead {
+        guard fileManager.fileExists(atPath: url.path(percentEncoded: false)) else { return .absent }
+        if storage.isEvicted(url) { return requestDownload(url) }
+        do {
+            return .data(try Data(contentsOf: url))
+        } catch {
+            // Evicted between the check and the read.
+            if storage.isEvicted(url) { return requestDownload(url) }
+            return .unreadable(error.localizedDescription)
+        }
+    }
+
+    private func requestDownload(_ url: URL) -> FolderRead {
+        do {
+            try storage.requestDownload(url)
+            return .downloading
+        } catch {
+            return .unreadable("not on this Mac, and asking for it failed: \(error.localizedDescription)")
+        }
     }
 }

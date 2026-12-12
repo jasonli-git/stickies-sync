@@ -17,8 +17,8 @@ public struct SyncOutcome: Sendable {
     /// nothing to do.
     public var unopenedPeers: [DeviceID] = []
     public var publishedRecords = 0
-    /// False when this Mac's own last publication could not be read back, so
-    /// nothing was published over it.
+    /// False when nothing was published: this Mac's own last publication could
+    /// not be read back, so the pass stopped before anything was recorded.
     public var published = true
     /// Notes the replica had forgotten and took back from this Mac's own
     /// publication, because the container already held exactly that.
@@ -112,9 +112,13 @@ public struct SyncService {
         outcome.warnings += snapshot.problemWarnings
 
         // 0. Before anything is stamped with this Mac's counter, make sure the
-        //    replica has not forgotten numbers it already spent.
-        if !dryRun {
-            outcome.published = try catchUpWithOwnPublication(snapshot, &outcome)
+        //    replica has not forgotten numbers it already spent. If that cannot
+        //    be known this pass, nothing is recorded, applied or published.
+        if !dryRun, case .wait(let reason) = try catchUpWithOwnPublication(snapshot, &outcome) {
+            outcome.warnings.append(reason)
+            outcome.published = false
+            outcome.fork = replica.takeUnreportedFork()
+            return outcome
         }
         outcome.fork = replica.takeUnreportedFork()
 
@@ -136,9 +140,7 @@ public struct SyncService {
         // 3. Write everything in one batch, then tell the replica what landed.
         if !dryRun {
             try apply(plan, into: &outcome)
-            if outcome.published {
-                try publish(&outcome)
-            }
+            try publish(&outcome)
         } else {
             outcome.adopted = plan.notes.map(\.id)
             outcome.removed = plan.removals
@@ -174,32 +176,47 @@ public struct SyncService {
     /// is then read like another Mac's, so the ordinary merge decides: newer
     /// versions come back, and a note changed on both sides keeps both.
     ///
-    /// Returns false when the publication is there and cannot be read. Writing
-    /// over it then would destroy the only record of what the replica forgot.
+    /// Whether the pass can go on.
+    private enum OwnPublicationCheck {
+        case proceed
+        /// The evidence is not readable this pass. Recording anything now could
+        /// stamp an edit with a number already spent, and publishing would
+        /// write over the only record of what was spent, so the pass stops.
+        case wait(String)
+    }
+
+    /// Asks for the publication to be read back before anything else happens.
+    /// When it cannot be — evicted by the file provider, or unreadable — the
+    /// pass waits rather than guess. An evicted one has been asked for and is
+    /// normally there by the next pass.
     private func catchUpWithOwnPublication(
         _ snapshot: StickiesSnapshot,
         _ outcome: inout SyncOutcome
-    ) throws -> Bool {
+    ) throws -> OwnPublicationCheck {
         // A read that found nothing proves nothing about any note, and
         // `reconcile` refuses it before anything is recorded.
-        guard !snapshot.notes.isEmpty || !snapshot.unreadableNoteIDs.isEmpty else { return true }
+        guard !snapshot.notes.isEmpty || !snapshot.unreadableNoteIDs.isEmpty else { return .proceed }
 
         let channel = self.channel
         let manifest: DeviceManifest
         switch channel.ownPublication() {
         case .none:
-            return true
+            return .proceed
         case .unopenable:
             // Sealed under a key this Mac no longer holds — a `vault rotate` —
             // so there is nothing to compare against, and the publish below
             // replaces it under the current one.
-            return true
-        case .unreadable(let reason):
-            outcome.warnings.append(
-                "cannot read back what this Mac last published, so nothing was published over it "
-                    + "this pass — \(reason)"
+            return .proceed
+        case .downloading:
+            return .wait(
+                "what this Mac last published is not downloaded to this Mac; asked for it, and "
+                    + "nothing is recorded, applied or published until it arrives"
             )
-            return false
+        case .unreadable(let reason):
+            return .wait(
+                "cannot read back what this Mac last published, so nothing is recorded, applied or "
+                    + "published until it can be — \(reason)"
+            )
         case .opened(let opened):
             manifest = opened
         }
@@ -218,8 +235,18 @@ public struct SyncService {
             // someone else's comes back from that Mac in the ordinary way.
             let spentHere = entry.version[me] > held[me]
 
+            let fetched = try channel.record(entry.id, from: me)
+            if case .downloading = fetched {
+                // Missing evidence is not contrary evidence: forking on it would
+                // retire this identifier for a file that arrives in a second.
+                return .wait(
+                    "a version this Mac published, and its sync database has forgotten, is not "
+                        + "downloaded to this Mac; asked for it, and nothing is recorded, applied or "
+                        + "published until it arrives"
+                )
+            }
             guard ordering == .ancestor, !snapshot.unreadableNoteIDs.contains(entry.id),
-                  case .arrived(let record) = try channel.record(entry.id, from: me),
+                  case .arrived(let record) = fetched,
                   record.version == entry.version,
                   Self.container(onDisk[entry.id], holds: record)
             else {
@@ -247,7 +274,7 @@ public struct SyncService {
         if unsettled {
             try replica.fork(because: .behindItsPublication)
         }
-        return true
+        return .proceed
     }
 
     /// Whether the container holds what `record` says, in the parts that
@@ -297,6 +324,19 @@ public struct SyncService {
                 "ignoring what \(unopened.device) published — \(unopened.reason)"
             )
         }
+        // Before #68 these two were left out without a word, and a Mac whose
+        // manifest had been evicted simply stopped being a peer.
+        for device in reading.downloading {
+            outcome.warnings.append(
+                "the manifest \(device) published is not downloaded to this Mac; asked for it — "
+                    + "that Mac is skipped until it arrives"
+            )
+        }
+        for unreadable in reading.unreadable {
+            outcome.warnings.append(
+                "cannot read the manifest \(unreadable.device) published — \(unreadable.reason)"
+            )
+        }
 
         for manifest in reading.manifests {
             if !former.contains(manifest.device) {
@@ -323,6 +363,14 @@ public struct SyncService {
                     // still copying. The next pass will find it.
                     outcome.warnings.append(
                         "\(manifest.deviceName) lists \(entry.id) but its record has not arrived yet"
+                    )
+                    continue
+                case .downloading:
+                    // In the folder by name, not on this Mac. Asked for; the
+                    // folder watcher sees it land and starts the next pass.
+                    outcome.warnings.append(
+                        "\(manifest.deviceName)'s record of \(entry.id) is not downloaded to this Mac "
+                            + "yet; asked for it"
                     )
                     continue
                 case .unreadable(let reason):

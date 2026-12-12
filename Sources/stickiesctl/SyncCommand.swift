@@ -186,7 +186,9 @@ struct SyncCommand: ParsableCommand {
             )
         }
 
-        if lines.isEmpty || (outcome.wasDryRun && lines.count == 1) {
+        // Not after a pass that stopped to wait: nothing was compared, so
+        // nothing is known to be up to date.
+        if outcome.published || outcome.wasDryRun, lines.isEmpty || (outcome.wasDryRun && lines.count == 1) {
             lines.append("Up to date.")
         }
 

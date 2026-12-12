@@ -23,7 +23,12 @@ public struct SealedChannel: Sendable {
 
     public struct PeerReading: Sendable {
         public var manifests: [DeviceManifest] = []
+        /// Read, and not sealed under this vault.
         public var unopened: [Unopened] = []
+        /// Not on this Mac yet; a download has been asked for.
+        public var downloading: [DeviceID] = []
+        /// There, and would not read at all.
+        public var unreadable: [Unopened] = []
     }
 
     /// What this Mac finds when it reads back its own last publication.
@@ -31,7 +36,9 @@ public struct SealedChannel: Sendable {
         /// It has never published, under this identifier.
         case none
         case opened(DeviceManifest)
-        /// On disk, and the bytes would not read: not downloaded, or damaged.
+        /// Not on this Mac; a download has been asked for.
+        case downloading
+        /// On disk, and the bytes would not read.
         case unreadable(String)
         /// The bytes read but did not open under this vault — sealed before a
         /// `vault rotate`, or not written by this Mac at all.
@@ -43,6 +50,8 @@ public struct SealedChannel: Sendable {
         case arrived(SyncRecord)
         /// Advertised but not on disk yet — normal while the folder is copying.
         case notLandedYet
+        /// On disk by name only; a download has been asked for.
+        case downloading
         case unreadable(String)
     }
 
@@ -84,9 +93,22 @@ public struct SealedChannel: Sendable {
     public func peerManifests() throws -> PeerReading {
         var reading = PeerReading()
         for published in try transport.peerManifests(excluding: device) {
+            let bytes: Data
+            switch published.contents {
+            case .data(let read):
+                bytes = read
+            case .absent:
+                continue
+            case .downloading:
+                reading.downloading.append(published.device)
+                continue
+            case .unreadable(let reason):
+                reading.unreadable.append(Unopened(device: published.device, reason: reason))
+                continue
+            }
             do {
                 reading.manifests.append(
-                    try vault.open(manifest: published.bytes, publishedBy: published.device)
+                    try vault.open(manifest: bytes, publishedBy: published.device)
                 )
             } catch {
                 reading.unopened.append(
@@ -101,11 +123,11 @@ public struct SealedChannel: Sendable {
     /// already told the other Macs.
     public func ownPublication() -> OwnPublication {
         let bytes: Data
-        do {
-            guard let read = try transport.ownManifest() else { return .none }
-            bytes = read
-        } catch {
-            return .unreadable(error.localizedDescription)
+        switch transport.ownManifest() {
+        case .data(let read): bytes = read
+        case .absent: return .none
+        case .downloading: return .downloading
+        case .unreadable(let reason): return .unreadable(reason)
         }
         do {
             return .opened(try vault.open(manifest: bytes, publishedBy: device))
@@ -116,7 +138,13 @@ public struct SealedChannel: Sendable {
 
     public func record(_ id: StickyID, from peer: DeviceID) throws -> Fetched {
         let name = vault.name(of: id)
-        guard let data = try transport.record(name, from: peer) else { return .notLandedYet }
+        let data: Data
+        switch transport.record(name, from: peer) {
+        case .data(let read): data = read
+        case .absent: return .notLandedYet
+        case .downloading: return .downloading
+        case .unreadable(let reason): return .unreadable(reason)
+        }
         do {
             return .arrived(try vault.open(record: data, publishedBy: peer, named: name))
         } catch {

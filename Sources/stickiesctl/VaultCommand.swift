@@ -62,11 +62,19 @@ struct VaultCommand: ParsableCommand {
             )
             let reading = try channel.peerManifests()
 
-            if reading.manifests.isEmpty && reading.unopened.isEmpty {
+            if reading.manifests.isEmpty && reading.unopened.isEmpty && reading.downloading.isEmpty
+                && reading.unreadable.isEmpty
+            {
                 print("peers:      none have published yet")
             }
             for manifest in reading.manifests {
                 print("peer:       \(manifest.deviceName) — \(manifest.entries.count) record(s) readable")
+            }
+            for device in reading.downloading {
+                print("peer:       \(device) — not downloaded to this Mac yet; asked for it")
+            }
+            for unreadable in reading.unreadable {
+                printError("peer:       \(unreadable.device) — CANNOT READ: \(unreadable.reason)")
             }
             for unopened in reading.unopened {
                 printError("peer:       \(unopened.device) — CANNOT OPEN: \(unopened.reason)")

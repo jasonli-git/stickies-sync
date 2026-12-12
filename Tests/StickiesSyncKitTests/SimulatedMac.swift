@@ -62,7 +62,8 @@ final class SimulatedMac {
         syncFolder: URL,
         vault: Vault,
         clock: TestClock = TestClock(),
-        host: String? = "simulated-host"
+        host: String? = "simulated-host",
+        storage: any FolderStorage = FileProviderStorage()
     ) throws {
         self.name = name
         self.home = root.appending(path: name, directoryHint: .isDirectory)
@@ -80,7 +81,7 @@ final class SimulatedMac {
             host: host,
             now: clock.now
         )
-        self.transport = FolderTransport(root: syncFolder, device: replica.deviceID)
+        self.transport = FolderTransport(root: syncFolder, device: replica.deviceID, storage: storage)
         self.vault = vault
         self.service = SyncService(
             home: home,
@@ -105,6 +106,7 @@ final class SimulatedMac {
     /// where they do *not* match.
     static func pair(
         vaults: () -> (Vault, Vault),
+        storage: (any FolderStorage, any FolderStorage) = (FileProviderStorage(), FileProviderStorage()),
         _ body: (SimulatedMac, SimulatedMac, URL) throws -> Void
     ) throws {
         let root = URL(filePath: NSTemporaryDirectory(), directoryHint: .isDirectory)
@@ -117,8 +119,8 @@ final class SimulatedMac {
 
         let (vaultA, vaultB) = vaults()
         try body(
-            try SimulatedMac(name: "mac-a", root: root, syncFolder: folder, vault: vaultA),
-            try SimulatedMac(name: "mac-b", root: root, syncFolder: folder, vault: vaultB),
+            try SimulatedMac(name: "mac-a", root: root, syncFolder: folder, vault: vaultA, storage: storage.0),
+            try SimulatedMac(name: "mac-b", root: root, syncFolder: folder, vault: vaultB, storage: storage.1),
             folder
         )
     }
@@ -205,5 +207,37 @@ final class SimulatedMac {
             \\f0\\fs28 \\cf0 \(body)}
             """.utf8
         )
+    }
+}
+
+/// Stands in for a file provider such as iCloud Drive with Optimize Mac
+/// Storage on: a file whose path contains one of the evicted fragments is in
+/// the folder by name only, until a download that was asked for lands.
+final class SimulatedCloud: FolderStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private var evicted: [String] = []
+    private var requested: [String] = []
+    private var refusing = false
+
+    func evict(_ fragment: String) { lock.withLock { evicted.append(fragment) } }
+
+    /// The provider will not fetch anything — offline, or signed out.
+    func refuseDownloads() { lock.withLock { refusing = true } }
+
+    /// Every evicted file is on disk again.
+    func landDownloads() { lock.withLock { evicted.removeAll() } }
+
+    var downloadsRequested: [String] { lock.withLock { requested } }
+
+    func isEvicted(_ url: URL) -> Bool {
+        let path = url.path(percentEncoded: false)
+        return lock.withLock { evicted.contains { path.contains($0) } }
+    }
+
+    func requestDownload(_ url: URL) throws {
+        try lock.withLock {
+            if refusing { throw CocoaError(.ubiquitousFileUnavailable) }
+            requested.append(url.path(percentEncoded: false))
+        }
     }
 }

@@ -78,11 +78,20 @@ struct ContainerOptions: ParsableArguments {
     /// Runs a command that changes the container or the sync database while
     /// holding this Mac's `WriterLock` (#69), so it can never overlap the agent's
     /// pass or another hand-run command. A sync pass takes the lock itself.
+    ///
+    /// Holding it, an apply some process left unfinished is dealt with first
+    /// (#70), and said on standard error.
     func exclusively<T>(
+        dryRun: Bool = false,
         whileWaiting: ((WriterLock.Holder?) -> Void)? = announceWaiting,
         _ body: () throws -> T
     ) throws -> T {
-        try WriterLock.forHome(home).holding(whileWaiting: whileWaiting, body)
+        try WriterLock.forHome(home).holding(whileWaiting: whileWaiting) {
+            if let interrupted = try ApplyCoordinator.forHome(home).recoverInterruptedApply(dryRun: dryRun) {
+                printError(interrupted.description)
+            }
+            return try body()
+        }
     }
 
     /// Reads the container and hands its notes to the replica. The one place the
@@ -132,6 +141,20 @@ func reportingRefusal<T>(command: String, _ body: () throws -> T) throws -> T {
         printError(refusal.description)
         printError(refusal.remedy(command: command))
         throw ExitCode.failure
+    } catch let both as InterruptedThenFailed {
+        printError(both.interrupted.description)
+        guard let refusal = both.failure as? Replica.ReconcileRefusal else { throw both.failure }
+        printError(refusal.description)
+        printError(refusal.remedy(command: command))
+        throw ExitCode.failure
+    }
+}
+
+extension Error {
+    /// The refusal behind a failed pass, if that is what it was.
+    var reconcileRefusal: Replica.ReconcileRefusal? {
+        self as? Replica.ReconcileRefusal
+            ?? (self as? InterruptedThenFailed)?.failure as? Replica.ReconcileRefusal
     }
 }
 

@@ -118,7 +118,22 @@ public struct SyncService {
         whileWaiting: ((WriterLock.Holder?) -> Void)? = nil
     ) throws -> SyncOutcome {
         try lock.holding(whileWaiting: whileWaiting) {
-            try pass(dryRun: dryRun, confirmingLargeChange: confirmingLargeChange)
+            // First, before the container is read: an apply a dead process left
+            // halfway is put right or reported (#70).
+            let interrupted = try coordinator.recoverInterruptedApply(dryRun: dryRun)
+            var outcome: SyncOutcome
+            do {
+                outcome = try pass(dryRun: dryRun, confirmingLargeChange: confirmingLargeChange)
+            } catch {
+                // The record is gone by now, so this is the only time it can
+                // be said; it must not be lost with the pass.
+                guard let interrupted else { throw error }
+                throw InterruptedThenFailed(interrupted: interrupted, failure: error)
+            }
+            if let interrupted {
+                outcome.warnings.insert(interrupted.description, at: 0)
+            }
+            return outcome
         }
     }
 
@@ -508,6 +523,15 @@ public struct SyncService {
         try channel.publish(manifest: try replica.manifest(), records: records)
         outcome.publishedRecords = records.count
     }
+}
+
+/// A pass that failed after settling an interrupted apply (#70): both are
+/// said, the settling first, since nothing else will ever say it.
+public struct InterruptedThenFailed: Error, CustomStringConvertible {
+    public let interrupted: InterruptedApply
+    public let failure: any Error
+
+    public var description: String { "\(interrupted)\n\(failure)" }
 }
 
 extension Resolution {

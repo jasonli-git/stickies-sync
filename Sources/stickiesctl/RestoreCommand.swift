@@ -30,7 +30,7 @@ struct RestoreCommand: ParsableCommand {
     var dryRun = false
 
     func run() throws {
-        try container.exclusively { try restore() }
+        try container.exclusively(dryRun: dryRun) { try restore() }
     }
 
     private func restore() throws {

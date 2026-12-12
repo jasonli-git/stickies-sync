@@ -291,7 +291,7 @@ private final class SyncRunner: @unchecked Sendable {
                 guard reporter.decide(failure: error, explicit: explicit).shouldReport else { return }
 
                 printError("\(Self.timestamp(now)) sync pass failed, still running: \(error)")
-                if let refusal = error as? Replica.ReconcileRefusal {
+                if let refusal = error.reconcileRefusal {
                     printError(refusal.remedy(command: "sync"))
                 }
                 printError(

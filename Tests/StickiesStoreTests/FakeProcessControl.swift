@@ -13,6 +13,9 @@ final class FakeProcessControl: StickiesProcessControlling, @unchecked Sendable 
     private let refusesToQuit: Bool
     private let launchError: (any Error)?
 
+    /// Called as Stickies is asked to quit, before it does.
+    var onQuit: (() -> Void)?
+
     private(set) var quitCallCount = 0
     private(set) var launchCallCount = 0
 
@@ -31,7 +34,8 @@ final class FakeProcessControl: StickiesProcessControlling, @unchecked Sendable 
     }
 
     func quit(within timeout: TimeInterval) -> Bool {
-        lock.withLock {
+        onQuit?()
+        return lock.withLock {
             quitCallCount += 1
             guard !refusesToQuit else { return false }
             state = .notRunning

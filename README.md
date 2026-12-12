@@ -154,6 +154,13 @@ mid-pass, the command says it is waiting and goes ahead when the pass ends,
 usually within seconds. After 30 seconds it gives up, changes nothing, and names
 the process it was waiting for.
 
+If the agent or a command is killed, crashes or loses power while writing to
+Stickies, the next run says so. If Stickies has stayed closed since, it puts your
+notes back exactly as they were before that write, reopens Stickies, and syncs
+again; otherwise it leaves them and names the backup in
+`~/Library/Application Support/StickiesSync/Backups/` that holds the earlier
+copy.
+
 All three commands report anything in the container they could not read on
 standard error, and exit non-zero when that would mean losing a note.
 

@@ -87,6 +87,8 @@ public struct ApplyCoordinator {
     private let processControl: any StickiesProcessControlling
     private let quitTimeout: TimeInterval
     private let backupRetention: Int
+    /// `nil` only in tests that are not about interruption.
+    private let journal: ApplyJournal?
 
     public init(
         directory: StickiesDirectory,
@@ -95,8 +97,10 @@ public struct ApplyCoordinator {
         backups: ContainerBackupStore,
         processControl: any StickiesProcessControlling,
         quitTimeout: TimeInterval = defaultQuitTimeout,
-        backupRetention: Int = defaultBackupRetention
+        backupRetention: Int = defaultBackupRetention,
+        journal: ApplyJournal? = nil
     ) {
+        self.journal = journal
         self.directory = directory
         self.reader = reader
         self.writer = writer
@@ -116,7 +120,8 @@ public struct ApplyCoordinator {
             reader: StickiesReader.forHome(homeDirectory, fileManager: fileManager),
             writer: ContainerWriter.forHome(homeDirectory, fileManager: fileManager),
             backups: ContainerBackupStore.forHome(homeDirectory, fileManager: fileManager),
-            processControl: processControl
+            processControl: processControl,
+            journal: .forHome(homeDirectory)
         )
     }
 
@@ -149,6 +154,27 @@ public struct ApplyCoordinator {
         // Ownership: only relaunch what we quit, so an app the user closed
         // deliberately stays closed.
         let wasRunning = processControl.runState().isRunning
+
+        // Recorded before the quit, so a process that dies anywhere from here
+        // to the relaunch leaves word of it (#70). Cleared on every path that
+        // finishes in this process, since each relaunches what it quit.
+        var entry = try journal?.begin(quitting: wasRunning, request)
+        do {
+            let finished = try applyRecorded(request, wasRunning: wasRunning, entry: &entry, into: &outcome)
+            try? journal?.clear()
+            return finished
+        } catch {
+            try? journal?.clear()
+            throw error
+        }
+    }
+
+    private func applyRecorded(
+        _ request: ApplyRequest,
+        wasRunning: Bool,
+        entry: inout ApplyJournal.Entry?,
+        into outcome: inout ApplyOutcome
+    ) throws -> ApplyOutcome {
         if wasRunning {
             guard processControl.quit(within: quitTimeout) else {
                 throw ApplyRefusal.stickiesWouldNotQuit(timeout: quitTimeout)
@@ -168,7 +194,18 @@ public struct ApplyCoordinator {
         }
         outcome.warnings += warnings(for: snapshot, request: request)
 
-        let backup = try backups.makeBackup(of: directory.root)
+        let backup: ContainerBackupStore.Backup
+        do {
+            backup = try backups.makeBackup(of: directory.root)
+            if var recorded = entry {
+                recorded.backupName = backup.name
+                try journal?.write(recorded)
+                entry = recorded
+            }
+        } catch {
+            relaunchIfNeeded(wasRunning, into: &outcome)
+            throw error
+        }
         outcome.backupName = backup.name
 
         do {
@@ -245,6 +282,102 @@ public struct ApplyCoordinator {
             + snapshot.unrecognizedEntries.map {
                 "leaving unrecognised container entry alone: \($0)"
             }
+    }
+
+    /// Looks for an apply that a process began and never finished (#70), and
+    /// settles it before anything else reads or writes the container. Call it
+    /// holding the `WriterLock`.
+    ///
+    /// The record is only ever left by a process that died between quitting
+    /// Stickies and relaunching it, and every caller integrates into its
+    /// replica only after `apply` returns. So the replica has taken nothing
+    /// from that apply, and its backup — the container as Stickies left it on
+    /// quitting — is exactly what the replica believes, plus any edits a later
+    /// reconcile will record. Putting it back is therefore safe, provided
+    /// nothing has touched the container since; the next pass then applies the
+    /// same notes again, properly. Where something might have — Stickies is
+    /// open, or a note differs in a way the apply would not have made it — the
+    /// container is left alone and the backup named. Sync repairs a partial
+    /// apply by itself: each note was replaced whole, never halfway.
+    ///
+    /// Throws, keeping the record, when the container cannot be read or put
+    /// back, so the next attempt tries again.
+    public func recoverInterruptedApply(dryRun: Bool = false) throws -> InterruptedApply? {
+        guard let journal, let entry = try readJournal(journal) else { return nil }
+        if dryRun { return InterruptedApply(entry: entry, action: .pending) }
+
+        var found: InterruptedApply
+        var mayRelaunch = false
+        if processControl.runState().isRunning {
+            found = InterruptedApply(entry: entry, action: .leftAsIs(.stickiesOpenedSince, backup: entry.backupName))
+        } else if let name = entry.backupName {
+            guard let backup = try backups.backups().first(where: { $0.name == name }) else {
+                found = InterruptedApply(entry: entry, action: .leftAsIs(.backupGone, backup: name))
+                try journal.clear()
+                return found
+            }
+            if try onlyChangedBy(entry, since: backup) {
+                try backups.restore(backup, to: directory.root)
+                found = InterruptedApply(entry: entry, action: .rolledBack(backup: name))
+                mayRelaunch = true
+            } else {
+                found = InterruptedApply(entry: entry, action: .leftAsIs(.changedSince, backup: name))
+            }
+        } else {
+            found = InterruptedApply(entry: entry, action: .nothingWritten)
+            mayRelaunch = true
+        }
+
+        // What that process would have done had it lived. Not where anything
+        // else could have closed Stickies on purpose since.
+        if mayRelaunch, entry.quitStickies {
+            do {
+                try processControl.launch()
+                found.relaunched = true
+            } catch {
+                found.relaunchFailure = String(describing: error)
+            }
+        }
+        try journal.clear()
+        return found
+    }
+
+    /// A record that cannot be decoded can still be reported; it is removed,
+    /// since nothing more can be done with it.
+    private func readJournal(_ journal: ApplyJournal) throws -> ApplyJournal.Entry? {
+        do {
+            return try journal.read()
+        } catch let unreadable as ApplyJournal.UnreadableRecord {
+            try journal.clear()
+            throw unreadable
+        }
+    }
+
+    /// Whether every difference between the container now and the backup is
+    /// one the interrupted apply was making: a note holding exactly the package
+    /// it was writing, or a note it was removing, gone.
+    private func onlyChangedBy(_ entry: ApplyJournal.Entry, since backup: ContainerBackupStore.Backup) throws -> Bool {
+        // Gone altogether: a restore of our own that was itself interrupted.
+        guard FileManager.default.fileExists(atPath: directory.root.path(percentEncoded: false)) else {
+            return true
+        }
+        let now = try reader.read()
+        let before = try StickiesReader(directory: StickiesDirectory(root: backup.url)).read()
+
+        let nowNotes = Dictionary(now.notes.map { ($0.id, $0.package) }, uniquingKeysWith: { a, _ in a })
+        let beforeNotes = Dictionary(before.notes.map { ($0.id, $0.package) }, uniquingKeysWith: { a, _ in a })
+        let ids = Set(nowNotes.keys).union(beforeNotes.keys)
+            .union(now.unreadableNoteIDs).union(before.unreadableNoteIDs)
+
+        for id in ids {
+            let unreadableNow = now.unreadableNoteIDs.contains(id)
+            if unreadableNow != before.unreadableNoteIDs.contains(id) { return false }
+            if unreadableNow || nowNotes[id] == beforeNotes[id] { continue }
+            if let package = nowNotes[id], entry.writing[id.rawValue] == ApplyJournal.digest(package) { continue }
+            if nowNotes[id] == nil, entry.removing.contains(id.rawValue) { continue }
+            return false
+        }
+        return true
     }
 
     /// A failed relaunch is a warning, not a failure: the notes are already

@@ -116,6 +116,10 @@ struct SyntheticHome {
         ContainerProbe.forHome(root, observeRunState: { runState })
     }
 
+    func journal() -> ApplyJournal {
+        ApplyJournal.forHome(root)
+    }
+
     func reader() -> StickiesReader {
         StickiesReader.forHome(root)
     }
@@ -134,7 +138,8 @@ struct SyntheticHome {
     func coordinator(
         processControl: any StickiesProcessControlling,
         writer overrideWriter: ContainerWriter? = nil,
-        backupRetention: Int = ApplyCoordinator.defaultBackupRetention
+        backupRetention: Int = ApplyCoordinator.defaultBackupRetention,
+        journal: ApplyJournal? = nil
     ) -> ApplyCoordinator {
         ApplyCoordinator(
             directory: stickiesDirectory,
@@ -143,7 +148,8 @@ struct SyntheticHome {
             backups: backupStore(),
             processControl: processControl,
             quitTimeout: 0.1,
-            backupRetention: backupRetention
+            backupRetention: backupRetention,
+            journal: journal
         )
     }
 

@@ -105,10 +105,7 @@ public struct WriterLock: Sendable {
     /// One line, `pid<TAB>seconds-since-1970<TAB>command`, for whoever is kept
     /// waiting to name.
     private func record(in fd: Int32) {
-        let arguments = ProcessInfo.processInfo.arguments
-        let command = ([URL(filePath: arguments.first ?? "?").lastPathComponent] + arguments.dropFirst())
-            .joined(separator: " ")
-        let line = "\(getpid())\t\(Int(Date().timeIntervalSince1970))\t\(command)\n"
+        let line = "\(getpid())\t\(Int(Date().timeIntervalSince1970))\t\(currentCommandLine())\n"
         ftruncate(fd, 0)
         _ = line.withCString { pwrite(fd, $0, strlen($0), 0) }
     }

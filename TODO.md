@@ -71,8 +71,12 @@ italics; it is not repeated here.
       processes: two `sync`s at once, a `scan` behind a held lock, a hung holder,
       and the agent's watch loop failing once and recovering. 6 tests, 299 in
       total.
-- [ ] **Notice an interrupted apply** — a sentinel sharing the lock (*Notice an
-      apply…*).
+- [x] **Notice an interrupted apply** — a sentinel sharing the lock (*Notice an
+      apply…*). Done 2026-12-12 (#70), as a file of its own beside the lock,
+      since the lock file is emptied on release. Rolls back from the apply's
+      backup when nothing else has touched the container, otherwise leaves it
+      and names the backup. Without it, a two-Mac test showed an interrupted
+      apply stopping sync at the large-change guard. 15 tests, 314 in total.
 - [ ] **Assert that syncing is current** — a `doctor` check on the age of the
       last successful pass and of each peer's manifest (*Say that syncing is
       working…*).

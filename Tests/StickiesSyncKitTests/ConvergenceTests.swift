@@ -2,7 +2,7 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import StickiesFormat
-import StickiesStore
+@testable import StickiesStore
 import SyncEngine
 import Testing
 
@@ -1249,6 +1249,94 @@ struct ConvergenceTests {
             }
             _ = try a.sync()
             #expect(try a.texts() == ["Independent"])
+        }
+    }
+
+    // MARK: - An apply the process did not live through
+
+    /// B takes eight edits from A in one apply and dies after six packages: what
+    /// it leaves is rebuilt exactly — the replica as before the pass, the
+    /// container from the apply's own backup with six packages written over it,
+    /// and, unless `recorded` is false, the record #70 writes before the quit.
+    private func interruptedApply(
+        recorded: Bool,
+        _ body: (SimulatedMac, SimulatedMac, URL) throws -> Void
+    ) throws {
+        try SimulatedMac.pair { a, b, folder in
+            let ids = (1...8).map { "C0000000-0000-0000-0000-00000000000\($0)" }
+            for id in ids { try a.writeNote(id, text: "v0 \(id.suffix(1))") }
+            try settle(a, b)
+            for id in ids {
+                a.clock.advance()
+                try a.writeNote(id, text: "v1 \(id.suffix(1))")
+                _ = try a.sync()
+            }
+
+            // A process that dies mid-apply never reaches its publish, so B's
+            // subtree in the folder goes back too.
+            let fileManager = FileManager.default
+            let replicaBackup = folder.deletingLastPathComponent().appending(path: "b-replica", directoryHint: .isDirectory)
+            let published = folder.appending(path: "devices/\(b.replica.deviceID.rawValue)", directoryHint: .isDirectory)
+            let publishedBackup = folder.deletingLastPathComponent().appending(path: "b-published", directoryHint: .isDirectory)
+            try backUpReplica(of: b, to: replicaBackup)
+            try fileManager.copyItem(at: published, to: publishedBackup)
+            #expect(try b.sync().adopted.count == 8)
+
+            try restoreReplica(of: b, from: replicaBackup)
+            try fileManager.removeItem(at: published)
+            try fileManager.copyItem(at: publishedBackup, to: published)
+            let containerBackups = ContainerBackupStore.forHome(b.home)
+            let backup = try #require(try containerBackups.backups().first)
+            let root = ContainerLocator.stickiesDirectory(homeDirectory: b.home).root
+            try containerBackups.restore(backup, to: root)
+            let incoming = try a.notes().filter { ids.contains($0.id.rawValue) }
+            let state = try StickiesReader.forHome(b.home).read().savedState
+            try ContainerWriter.forHome(b.home).apply(notes: Array(incoming.prefix(6)), removing: [], mergingInto: state)
+            if recorded {
+                try ApplyJournal.forHome(b.home).write(ApplyJournal.Entry(
+                    startedAt: Date(), pid: 99999, command: "stickiesctl sync --watch",
+                    quitStickies: false, backupName: backup.name,
+                    writing: Dictionary(uniqueKeysWithValues: incoming.map { ($0.id.rawValue, ApplyJournal.digest($0.package)) }),
+                    removing: []
+                ))
+            }
+            try body(a, try reopen(b, in: folder), folder)
+        }
+    }
+
+    @Test("Without a record, the six notes a dead apply wrote read as this Mac's own edit, and sync stops")
+    func unrecordedInterruptionLooksLikeAnEdit() throws {
+        try interruptedApply(recorded: false) { _, b, _ in
+            #expect(throws: Replica.ReconcileRefusal.self) { try b.sync() }
+        }
+    }
+
+    @Test("With the record, the next pass puts the container back, applies again, and converges")
+    func recordedInterruptionIsRolledBack() throws {
+        try interruptedApply(recorded: true) { a, b, _ in
+            let resumed = try b.sync()
+            #expect(resumed.warnings.first?.contains("did not finish") == true)
+            #expect(resumed.warnings.first?.contains("put back") == true)
+            #expect(resumed.localChanges.isEmpty)
+            #expect(resumed.adopted.count == 8)
+            try settle(a, b)
+            #expect(try b.texts() == (1...8).map { "v1 \($0)" })
+            #expect(try a.texts() == (1...8).map { "v1 \($0)" })
+        }
+    }
+
+    @Test("A pass that fails after settling an interrupted apply still says what it found")
+    func interruptionIsSaidEvenIfThePassFails() throws {
+        try interruptedApply(recorded: true) { _, b, _ in
+            // An edit here too, so the container no longer matches what the
+            // apply was making: left as it is, and #64 then refuses the pass.
+            try b.writeNote("C0000000-0000-0000-0000-000000000008", text: "by hand")
+            let error = #expect(throws: InterruptedThenFailed.self) { try b.sync() }
+            guard case .leftAsIs(.changedSince, _) = error?.interrupted.action else {
+                Issue.record("\(String(describing: error))"); return
+            }
+            #expect(error?.failure is Replica.ReconcileRefusal)
+            #expect(try ApplyJournal.forHome(b.home).read() == nil)
         }
     }
 }

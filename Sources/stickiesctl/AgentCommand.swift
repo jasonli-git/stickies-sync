@@ -29,7 +29,8 @@ struct AgentCommand: ParsableCommand {
                 Writes ~/Library/LaunchAgents/com.stickiessync.agent.plist and \
                 loads it. The sync folder must already be configured — run \
                 `stickiesctl sync --folder <path>` first. Output goes to \
-                ~/Library/Logs/StickiesSync.log.
+                ~/Library/Logs/StickiesSync.log; past 5 MB it is copied to \
+                StickiesSync.log.1 and emptied.
                 """
         )
 

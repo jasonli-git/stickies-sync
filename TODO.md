@@ -26,8 +26,10 @@ italics; it is not repeated here.
       `RetryBackoff`, 18 tests, 243 in total. Checked end to end against a
       synthetic home whose container was made unreadable for 16 seconds: one
       failure line and one recovery line, four attempts at 1, 2, 4 and 8 seconds.
-- [ ] **Bound the log** — a `newsyslog.d` drop-in or a cap the agent applies
-      itself (*Keep the instrument readable*).
+- [x] **Bound the log** — a `newsyslog.d` drop-in or a cap the agent applies
+      itself (*Keep the instrument readable*). Done 2026-12-12 (#62): the agent
+      copies the log aside and truncates it past 5 MB, only when its stdout is
+      that file. `LogBound`, 8 tests, 251 in total.
 - [ ] **Refuse to tombstone a container that read as empty** (*Refuse to
       tombstone…*).
 - [ ] **Refuse a change too large to be an edit** — the share is a judgement call

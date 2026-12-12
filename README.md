@@ -180,6 +180,11 @@ in step, such as iCloud Drive or a Syncthing folder. The folder is remembered
 after the first `--folder`. Each Mac writes only its own subtree, so the service
 moving the files never has to resolve anything itself.
 
+The agent logs to `~/Library/Logs/StickiesSync.log`, and only when something
+happens: a change, a warning, or a failed pass, each said once when it starts and
+once when it clears. Past 5 MB the log is copied to `StickiesSync.log.1`, which
+replaces any older copy, and emptied, so at most two files' worth is kept.
+
 **If that folder is in iCloud Drive, right-click it in Finder and choose "Keep
 Downloaded", on every Mac.** With Optimize Mac Storage on — which is the default —
 iCloud may evict files from it, and an evicted file is indistinguishable from a

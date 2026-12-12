@@ -64,6 +64,20 @@ struct SyncCommand: ParsableCommand {
         // happens, and the agent's log is redirected by definition.
         setvbuf(stdout, nil, _IOLBF, 0)
 
+        // Bounded only when this process's output really is the agent's log, so
+        // a run from a terminal, or redirected anywhere else, is never truncated.
+        let bound = LogBound(url: AgentCommand.logURL(home: container.home))
+        let runner = SyncRunner(
+            service: service,
+            replica: replica,
+            interval: interval,
+            logBound: bound.isWritten(through: STDOUT_FILENO) ? bound : nil
+        )
+        // Before the banner, so a log already past the limit — one left by an
+        // agent from before the bound existed — is set aside first, and the
+        // banner is the first thing in the fresh one.
+        runner.boundLog()
+
         print("Syncing \(ContainerLocator.stickiesDirectory(homeDirectory: container.home).root.path(percentEncoded: false))")
         print("through \(syncFolder.path(percentEncoded: false))")
         print("as \(replica.deviceName) (\(replica.deviceID)). Ctrl-C to stop.")
@@ -80,7 +94,6 @@ struct SyncCommand: ParsableCommand {
         }
         print("")
 
-        let runner = SyncRunner(service: service, replica: replica, interval: interval)
         runner.run(label: "initial pass")
 
         // Three triggers into one serial queue: notes changing here, records
@@ -192,11 +205,21 @@ private final class SyncRunner: @unchecked Sendable {
     /// what to log, or whether to run at all, is never racing another one.
     private var reporter = PassReporter()
     private var backoff: RetryBackoff
+    /// `nil` when the output is not the agent's log, or once bounding it has
+    /// failed — said once, and then the log is left to grow rather than the
+    /// failure repeating into it.
+    private var logBound: LogBound?
 
-    init(service: SyncService, replica: Replica, interval: TimeInterval) {
+    init(service: SyncService, replica: Replica, interval: TimeInterval, logBound: LogBound?) {
         self.service = service
         self.replica = replica
         self.backoff = RetryBackoff(base: interval)
+        self.logBound = logBound
+    }
+
+    /// Applies the bound now, waiting for any pass in progress to finish first.
+    func boundLog() {
+        queue.sync { enforceLogBound(at: Date()) }
     }
 
     func run(label: String?) {
@@ -225,6 +248,7 @@ private final class SyncRunner: @unchecked Sendable {
                 if decision.warningsCleared {
                     print("The warnings above this line no longer apply.")
                 }
+                enforceLogBound(at: now)
             } catch {
                 // A folder that has gone away — an unmounted share, iCloud
                 // evicting a directory — must not end a long-running sync. Nor
@@ -238,7 +262,27 @@ private final class SyncRunner: @unchecked Sendable {
                     "Said once, not on every pass. Retrying with backoff, at most every "
                         + "\(Self.minutes(backoff.ceiling)); a line will say when a pass succeeds."
                 )
+                enforceLogBound(at: now)
             }
+        }
+    }
+
+    /// Checked after a pass has written something, since only then can the log
+    /// have grown. Runs on `queue`, between passes, so nothing is writing while
+    /// the file is copied and truncated.
+    private func enforceLogBound(at now: Date) {
+        guard let bound = logBound else { return }
+        fflush(stdout)
+        do {
+            guard let rotation = try bound.enforce() else { return }
+            print(
+                "\(Self.timestamp(now)) The log reached "
+                    + "\(ByteCountFormatter.string(fromByteCount: Int64(rotation.bytes), countStyle: .file)); "
+                    + "everything before this line is in \(bound.previousURL.lastPathComponent)."
+            )
+        } catch {
+            logBound = nil
+            printError("could not bound the log, so it will grow from here: \(error)")
         }
     }
 

@@ -37,6 +37,18 @@ struct SyncCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp("Seconds between backstop passes when watching.", valueName: "seconds"))
     var interval: Double = 30
 
+    @Flag(name: .long, help: "Confirm that a container which now reads as empty really was emptied.")
+    var acceptEmpty = false
+
+    func validate() throws {
+        // Only a person can say the container really was emptied, and only about
+        // the container in front of them now. A watching agent holding this would
+        // accept every future empty read too — the case the refusal exists for.
+        if acceptEmpty && watch {
+            throw ValidationError("--accept-empty confirms one pass and cannot be combined with --watch")
+        }
+    }
+
     func run() throws {
         let syncFolder = try resolveFolder()
         let vault = try container.requireVault()
@@ -49,7 +61,9 @@ struct SyncCommand: ParsableCommand {
         )
 
         guard watch else {
-            let outcome = try service.syncOnce(dryRun: dryRun)
+            let outcome = try reportingRefusal(command: "sync") {
+                try service.syncOnce(dryRun: dryRun, acceptingEmpty: acceptEmpty)
+            }
             print(Self.render(outcome, replica: replica))
             // Warnings were only ever printed by the watching loop, which left a
             // one-shot pass silent about the things most worth knowing: a note it
@@ -258,6 +272,9 @@ private final class SyncRunner: @unchecked Sendable {
                 guard reporter.decide(failure: error, explicit: explicit).shouldReport else { return }
 
                 printError("\(Self.timestamp(now)) sync pass failed, still running: \(error)")
+                if let refusal = error as? Replica.ReconcileRefusal {
+                    printError(refusal.remedy(command: "sync"))
+                }
                 printError(
                     "Said once, not on every pass. Retrying with backoff, at most every "
                         + "\(Self.minutes(backoff.ceiling)); a line will say when a pass succeeds."

@@ -214,7 +214,8 @@ struct ReplicaTests {
         let replica = try makeReplica(clock: clock)
         _ = try replica.reconcile(with: [try note("17")])
         clock.advance()
-        _ = try replica.reconcile(with: [])
+        // The only note going is the empty-container case; confirmed, as a person would.
+        _ = try replica.reconcile(with: [], acceptingEmpty: true)
         clock.advance()
 
         let change = try #require(try replica.reconcile(with: [try note("17")]).first)
@@ -299,7 +300,8 @@ struct ReplicaTests {
         let replica = try makeReplica(clock: clock)
         _ = try replica.reconcile(with: [try note("17", text: "Do not lose me")])
         clock.advance()
-        _ = try replica.reconcile(with: [])
+        // The only note going is the empty-container case; confirmed, as a person would.
+        _ = try replica.reconcile(with: [], acceptingEmpty: true)
 
         let versions = try replica.versions(of: try stickyID("17"))
 
@@ -315,7 +317,8 @@ struct ReplicaTests {
         let original = try note("17", text: "Do not lose me")
         _ = try replica.reconcile(with: [original])
         clock.advance()
-        _ = try replica.reconcile(with: [])
+        // The only note going is the empty-container case; confirmed, as a person would.
+        _ = try replica.reconcile(with: [], acceptingEmpty: true)
 
         // SPEC.md F8: a deletion is a tombstone with recoverable content, not an
         // erasure.
@@ -327,6 +330,84 @@ struct ReplicaTests {
     @Test("An empty container on the very first scan reports nothing")
     func emptyFirstScanIsQuiet() throws {
         #expect(try makeReplica().reconcile(with: []).isEmpty)
+    }
+
+    // MARK: - A container that reads as empty
+
+    @Test("A container that reads as empty is refused while notes are live, and nothing is recorded")
+    func emptyContainerIsRefused() throws {
+        let clock = TestClock()
+        let replica = try makeReplica(clock: clock)
+        _ = try replica.reconcile(with: [try note("17"), try note("18")])
+        let before = try replica.knownNotes()
+        clock.advance()
+
+        // A read that succeeds and finds nothing — what a macOS that gates the
+        // container with an empty listing would hand over. Recording it would
+        // publish two deletions, and every other Mac would obey.
+        #expect(throws: Replica.ReconcileRefusal.containerReadAsEmpty(liveNotes: 2)) {
+            try replica.reconcile(with: [])
+        }
+        #expect(try replica.knownNotes() == before)
+        #expect(try replica.versions(of: try stickyID("17")).count == 1)
+    }
+
+    @Test("Confirming an empty container records every live note as deleted")
+    func confirmedEmptyContainerIsRecorded() throws {
+        let clock = TestClock()
+        let replica = try makeReplica(clock: clock)
+        _ = try replica.reconcile(with: [try note("17"), try note("18")])
+        clock.advance()
+
+        let changes = try replica.reconcile(with: [], acceptingEmpty: true)
+
+        #expect(changes.map(\.kind) == [.deleted, .deleted])
+        #expect(try replica.recoverableDeletedNotes().count == 2)
+    }
+
+    @Test("An empty container is not refused once every known note is already deleted")
+    func emptyAfterDeletionsIsQuiet() throws {
+        let clock = TestClock()
+        let replica = try makeReplica(clock: clock)
+        _ = try replica.reconcile(with: [try note("17")])
+        clock.advance()
+        _ = try replica.reconcile(with: [], acceptingEmpty: true)
+        clock.advance()
+
+        // Nothing live is at stake, so there is nothing to refuse — otherwise a
+        // Mac that emptied its container once would need confirming forever.
+        #expect(try replica.reconcile(with: []).isEmpty)
+    }
+
+    @Test("Notes that are present but unreadable are not an empty container")
+    func unreadableNotesAreNotEmptiness() throws {
+        let clock = TestClock()
+        let replica = try makeReplica(clock: clock)
+        _ = try replica.reconcile(with: [try note("17"), try note("18")])
+        clock.advance()
+
+        // #53's case, for every note at once: the container is there and listed,
+        // it just could not be read. Left alone, and not refused — refusing would
+        // turn a transient read failure into a stopped pass.
+        let changes = try replica.reconcile(
+            with: [],
+            presentButUnreadable: [try stickyID("17"), try stickyID("18")]
+        )
+        #expect(changes.isEmpty)
+        #expect(try replica.knownNotes().allSatisfy { !$0.isDeleted })
+    }
+
+    @Test("Deleting some notes but not all is an ordinary pass")
+    func partialDeletionIsUnaffected() throws {
+        let clock = TestClock()
+        let replica = try makeReplica(clock: clock)
+        _ = try replica.reconcile(with: [try note("17"), try note("18")])
+        clock.advance()
+
+        let changes = try replica.reconcile(with: [try note("18")])
+
+        #expect(changes.map(\.id.rawValue) == ["17"])
+        #expect(changes.map(\.kind) == [.deleted])
     }
 }
 

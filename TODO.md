@@ -30,8 +30,11 @@ italics; it is not repeated here.
       itself (*Keep the instrument readable*). Done 2026-12-12 (#62): the agent
       copies the log aside and truncates it past 5 MB, only when its stdout is
       that file. `LogBound`, 8 tests, 251 in total.
-- [ ] **Refuse to tombstone a container that read as empty** (*Refuse to
-      tombstone…*).
+- [x] **Refuse to tombstone a container that read as empty** (*Refuse to
+      tombstone…*). Done 2026-12-12 (#63): `Replica.reconcile` throws
+      `ReconcileRefusal.containerReadAsEmpty`; `sync`/`scan --accept-empty` confirms
+      a real emptying. 7 tests, 258 in total; three older tests that deleted a
+      replica's only note now confirm it or keep a second note.
 - [ ] **Refuse a change too large to be an edit** — the share is a judgement call
       to propose, not to guess (*Refuse a change too large…*).
 - [ ] **Survive the loss or rollback of the replica** — an incarnation in the

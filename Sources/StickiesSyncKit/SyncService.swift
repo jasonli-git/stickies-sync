@@ -90,8 +90,11 @@ public struct SyncService {
         )
     }
 
+    /// `acceptingEmpty` confirms that a container which now reads as empty really
+    /// was emptied — see `Replica.reconcile`. Only a person can say that, so only
+    /// a one-shot pass should ever pass it.
     @discardableResult
-    public func syncOnce(dryRun: Bool = false) throws -> SyncOutcome {
+    public func syncOnce(dryRun: Bool = false, acceptingEmpty: Bool = false) throws -> SyncOutcome {
         var outcome = SyncOutcome(wasDryRun: dryRun)
 
         // 1. Record what this Mac has done since the last pass, so what gets
@@ -103,7 +106,8 @@ public struct SyncService {
             ? []
             : try replica.reconcile(
                 with: snapshot.notes,
-                presentButUnreadable: snapshot.unreadableNoteIDs
+                presentButUnreadable: snapshot.unreadableNoteIDs,
+                acceptingEmpty: acceptingEmpty
             )
 
         // 2. Decide, against every peer.

@@ -185,6 +185,15 @@ happens: a change, a warning, or a failed pass, each said once when it starts an
 once when it clears. Past 5 MB the log is copied to `StickiesSync.log.1`, which
 replaces any older copy, and emptied, so at most two files' worth is kept.
 
+If Stickies' container suddenly reads as empty while notes were there before, no
+deletion is recorded or synced. That is far more often a permission or a macOS
+change than a user deleting everything (`stickiesctl doctor` says which). If you
+really did delete your last note, confirm it once:
+
+```bash
+stickiesctl sync --accept-empty
+```
+
 **If that folder is in iCloud Drive, right-click it in Finder and choose "Keep
 Downloaded", on every Mac.** With Optimize Mac Storage on — which is the default —
 iCloud may evict files from it, and an evicted file is indistinguishable from a

@@ -179,6 +179,25 @@ public final class Replica {
 
     // MARK: - Reconciliation
 
+    /// Why `reconcile` declined to record anything. When it throws one of these,
+    /// the replica is exactly as it was.
+    public enum ReconcileRefusal: Error, Equatable, CustomStringConvertible {
+        /// The container read with no notes in it at all — none readable, none
+        /// present-but-unreadable — while the replica holds `liveNotes` that are
+        /// not deleted.
+        case containerReadAsEmpty(liveNotes: Int)
+
+        public var description: String {
+            switch self {
+            case .containerReadAsEmpty(let liveNotes):
+                "the Stickies container read as empty, but \(liveNotes) note(s) were in it at the last scan. "
+                    + "Nothing was recorded as deleted and nothing was synced: a read that suddenly "
+                    + "finds nothing is likelier to be a container this process can no longer see "
+                    + "than a user who deleted everything"
+            }
+        }
+    }
+
     /// Compares the container's notes against what the replica believed, records
     /// every difference, and returns them.
     ///
@@ -194,15 +213,35 @@ public final class Replica {
     /// tombstoned a live note and sent the tombstone to the other Mac, which
     /// deleted it. A caller that knows the difference must say so; these are left
     /// exactly as the replica already believed them to be.
+    ///
+    /// A container that reads as wholly empty, while the replica holds live
+    /// notes, is refused outright with `ReconcileRefusal.containerReadAsEmpty`.
+    /// The guard above covers one unreadable note; this one covers all of them at
+    /// once. Without it a read that succeeds and returns nothing — a macOS that
+    /// gates the container with an empty listing instead of a denial, a container
+    /// moved or reset underneath — would record every note as deleted, and the
+    /// next publish would have every other Mac delete them too. It is blunt on
+    /// purpose: it cannot tell that case from a user who really did delete their
+    /// last note, so that user confirms it once with `acceptingEmpty`. It lives
+    /// here rather than in a caller because `scan` records deletions as surely
+    /// as `sync` does, and the next `sync` publishes whatever was recorded.
     @discardableResult
     public func reconcile(
         with notes: [StickyNote],
-        presentButUnreadable: Set<StickyID> = []
+        presentButUnreadable: Set<StickyID> = [],
+        acceptingEmpty: Bool = false
     ) throws -> [NoteChange] {
         try database.transaction {
             let timestamp = now()
             var known = try knownNotesByID()
             var changes: [NoteChange] = []
+
+            if notes.isEmpty, presentButUnreadable.isEmpty, !acceptingEmpty {
+                let liveNotes = known.values.filter { !$0.isDeleted }.count
+                if liveNotes > 0 {
+                    throw ReconcileRefusal.containerReadAsEmpty(liveNotes: liveNotes)
+                }
+            }
 
             for note in notes.sorted(by: { $0.id < $1.id }) {
                 let digest = NoteDigest(note)

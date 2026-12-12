@@ -74,15 +74,18 @@ struct ConvergenceTests {
     func propagatesADeletion() throws {
         try SimulatedMac.pair { a, b, _ in
             try a.writeNote("A0000000-0000-0000-0000-000000000001", text: "Temporary")
+            // A second note keeps the container from emptying, which would be a
+            // different case — see the empty-container tests below.
+            try a.writeNote("A0000000-0000-0000-0000-000000000002", text: "Staying")
             try settle(a, b)
-            #expect(try b.notes().count == 1)
+            #expect(try b.notes().count == 2)
 
             a.clock.advance()
             try a.deleteNote("A0000000-0000-0000-0000-000000000001")
             try settle(a, b)
 
-            #expect(try a.notes().isEmpty)
-            #expect(try b.notes().isEmpty)
+            #expect(try a.texts().map { $0.contains("Staying") } == [true])
+            #expect(try b.texts().map { $0.contains("Staying") } == [true])
             // The tombstone is retained on both, so the note stays recoverable
             // on the Mac that never deleted it.
             #expect(try b.replica.recoverableDeletedNotes().count == 1)
@@ -260,6 +263,9 @@ struct ConvergenceTests {
     func editBeatsDelete() throws {
         try SimulatedMac.pair { a, b, _ in
             try a.writeNote("A0000000-0000-0000-0000-000000000001", text: "Contested")
+            // Keeps B's container from emptying when it deletes the other note,
+            // which would be the empty-container case rather than this one.
+            try a.writeNote("A0000000-0000-0000-0000-000000000002", text: "Bystander")
             try settle(a, b)
 
             a.clock.advance(60)
@@ -271,8 +277,8 @@ struct ConvergenceTests {
 
             // SPEC.md's first principle: never lose a note. A tombstone has
             // nothing to preserve, so the edit wins outright and no copy is made.
-            #expect(try a.notes().count == 1)
-            #expect(try b.notes().count == 1)
+            #expect(try a.notes().count == 2)
+            #expect(try b.notes().count == 2)
             #expect(try b.text(of: "A0000000-0000-0000-0000-000000000001")?.contains("Still wanted") == true)
         }
     }
@@ -742,6 +748,49 @@ struct ConvergenceTests {
             let devices = folder.appending(path: "devices", directoryHint: .isDirectory)
             let names = try FileManager.default.contentsOfDirectory(atPath: devices.path(percentEncoded: false))
             #expect(Set(names) == [a.replica.deviceID.rawValue, b.replica.deviceID.rawValue])
+        }
+    }
+
+    // MARK: - A container that reads as empty
+
+    @Test("A container that reads as empty deletes nothing on the other Mac")
+    func emptyContainerDoesNotPropagate() throws {
+        try SimulatedMac.pair { a, b, _ in
+            try a.writeNote("A0000000-0000-0000-0000-000000000001", text: "One")
+            try a.writeNote("A0000000-0000-0000-0000-000000000002", text: "Two")
+            try settle(a, b)
+            #expect(try b.notes().count == 2)
+
+            // Indistinguishable, from inside the pass, from a container this
+            // process can no longer see.
+            a.clock.advance()
+            try a.deleteNote("A0000000-0000-0000-0000-000000000001")
+            try a.deleteNote("A0000000-0000-0000-0000-000000000002")
+
+            #expect(throws: Replica.ReconcileRefusal.containerReadAsEmpty(liveNotes: 2)) {
+                try a.sync()
+            }
+            _ = try b.sync()
+
+            #expect(try b.notes().count == 2)
+            #expect(try b.replica.recoverableDeletedNotes().isEmpty)
+        }
+    }
+
+    @Test("Deleting the last note propagates once it is confirmed")
+    func confirmedEmptyContainerPropagates() throws {
+        try SimulatedMac.pair { a, b, _ in
+            try a.writeNote("A0000000-0000-0000-0000-000000000001", text: "Last one")
+            try settle(a, b)
+
+            a.clock.advance()
+            try a.deleteNote("A0000000-0000-0000-0000-000000000001")
+            _ = try a.service.syncOnce(acceptingEmpty: true)
+            try settle(a, b)
+
+            #expect(try b.notes().isEmpty)
+            // And later passes on the emptied Mac are ordinary again.
+            #expect(try a.sync().didAnything == false)
         }
     }
 }

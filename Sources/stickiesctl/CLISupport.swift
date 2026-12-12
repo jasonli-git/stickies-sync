@@ -77,15 +77,45 @@ struct ContainerOptions: ParsableArguments {
 
     /// Reads the container and hands its notes to the replica. The one place the
     /// store and the engine meet.
-    func reconcile(_ replica: Replica) throws -> (changes: [NoteChange], snapshot: StickiesSnapshot) {
+    func reconcile(
+        _ replica: Replica,
+        acceptingEmpty: Bool = false
+    ) throws -> (changes: [NoteChange], snapshot: StickiesSnapshot) {
         let snapshot = try StickiesReader.forHome(home).read()
         return (
             try replica.reconcile(
                 with: snapshot.notes,
-                presentButUnreadable: snapshot.unreadableNoteIDs
+                presentButUnreadable: snapshot.unreadableNoteIDs,
+                acceptingEmpty: acceptingEmpty
             ),
             snapshot
         )
+    }
+}
+
+extension Replica.ReconcileRefusal {
+    /// What to type about it. Kept out of the engine, which must not learn what
+    /// a command line is.
+    func remedy(command: String) -> String {
+        switch self {
+        case .containerReadAsEmpty:
+            "If every note really was deleted, run `stickiesctl \(command) --accept-empty` once to "
+                + "record it. If not, run `stickiesctl doctor`: the usual cause is a permission, "
+                + "such as the Full Disk Access macOS 27 requires."
+        }
+    }
+}
+
+/// Prints a refusal from `reconcile` with its remedy and exits non-zero, or
+/// rethrows anything else. For the one-shot commands, where the person who
+/// can answer it is reading.
+func reportingRefusal<T>(command: String, _ body: () throws -> T) throws -> T {
+    do {
+        return try body()
+    } catch let refusal as Replica.ReconcileRefusal {
+        printError(refusal.description)
+        printError(refusal.remedy(command: command))
+        throw ExitCode.failure
     }
 }
 

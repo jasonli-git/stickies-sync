@@ -17,9 +17,14 @@ struct ScanCommand: ParsableCommand {
 
     @OptionGroup var container: ContainerOptions
 
+    @Flag(name: .long, help: "Confirm that a container which now reads as empty really was emptied.")
+    var acceptEmpty = false
+
     func run() throws {
         let replica = try container.openReplica()
-        let (changes, snapshot) = try container.reconcile(replica)
+        let (changes, snapshot) = try reportingRefusal(command: "scan") {
+            try container.reconcile(replica, acceptingEmpty: acceptEmpty)
+        }
 
         print(Self.render(changes, deviceName: replica.deviceName))
 

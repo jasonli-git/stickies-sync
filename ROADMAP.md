@@ -35,7 +35,7 @@ never reused or reordered: milestones name capability slices, and Milestones 6
 and 7 are already cross-referenced by number from four decisions in
 [ARCHITECTURE.md](ARCHITECTURE.md) (#6, #8, #41, #55), from
 [CHANGELOG.md](CHANGELOG.md), and from two source comments
-(`PassReporter.swift`, `Diagnostics.swift`). New work therefore appends from 8,
+(`PassReporter.swift`, `Diagnostics.swift`). New work therefore appends from 16,
 and **the M column is not the running order** — the Release column is.
 
 Versions carry the ordering, on one rule: **v1.x for everything additive, 2.0.0
@@ -72,7 +72,18 @@ rather than on this project's.
 | 13 | v1.6.0 | ⬜ planned | **Selective sync and retention** — excluding a note or a colour from replication without it reading as a deletion; compaction beyond a fixed count |
 | 14 | v1.7.0 | ⬜ planned | **Markdown interoperability** — `.md` import and export as a bridge, never in the sync path |
 | 15 | v1.8.0 | ⬜ planned | **Keeping a borrowed format honest** — record the macOS build the format was verified against, pause writes when it changes until `doctor` re-verifies, and have the second Mac run `make check` on a schedule |
+| 16 | v1.9.0 | 🟡 proposed | **Notes without peers** — trash, per-note time travel, and search, exposed as a product for a Mac with no second Mac |
+| 17 | v1.10.0 | 🟡 proposed | **Shippable to a stranger** — Developer ID signing, notarization, an updater, a bounded log, and an onboarding flow that earns Full Disk Access |
+| 18 | v1.11.0 | 🟡 proposed | **Licensing on the vault** — an offline-verifiable entitlement held by the vault and inherited through pairing, so a second Mac is licensed by joining |
 | 7 | v2.0.0 | ⬜ optional | **LAN peer-to-peer** — Bonjour + TLS, the first network listener |
+
+Milestones 16 through 18 are marked 🟡 **proposed** rather than planned, which is
+a weaker claim than every other row here. Planned means the capability is agreed
+and only the date is open. Proposed means the capability follows from a change in
+who this is for, and that change has not been made. They are written down because
+the argument for them is already load-bearing, not because the decision is
+settled. Nothing else in this document depends on them.
+
 
 ### Milestone 8 — Trustworthy unattended (v1.0.0)
 
@@ -189,6 +200,36 @@ before a release can call itself 1.0.0.
   unbounded and append-only across reboots. A `newsyslog.d` drop-in, or a size cap
   the agent applies itself — small, and it is the file every other item in this
   milestone tells the user to go and read.
+
+  Measured on the Mac mini on 2026-12-12, and it is worse than this bullet
+  assumed: 131 MB, 762,375 lines, of which 761,640 are 253,880 repeats of one
+  `sync pass failed, still running: … Operation not permitted` and its two
+  continuation lines. About 700 lines describe anything that happened, and the
+  last of them is line 706. Every agent start after that — four of them, the
+  latest on 2026-11-15 — opens with `container: NOT READABLE`. The mini last
+  wrote a record to the transport on 2026-09-14, so it has published nothing for
+  about three months.
+
+  Three things the measurement shows. First, `PassReporter` is not involved at
+  all: a pass that throws is caught in `SyncCommand.swift`'s runner and printed
+  unconditionally, before any `SyncOutcome` exists to compare, so the
+  "stated once, at onset" rule never sees it. The fix is the same gate on the
+  thrown path, plus backoff — today it retries on the 30-second backstop timer
+  and on every FSEvents trigger, indefinitely. The ceiling is the lesser half.
+  Second, the access lapse is not laptop-only: this is the mini, and its own
+  early passes read the container. The system TCC database on the mini holds
+  no Full Disk Access entry for `~/bin/stickiesctl` at all — not one switched
+  off, none — so the early reads succeeded without it, and then macOS stopped
+  allowing them. That is the "observed both ways" in [SPEC.md](SPEC.md) happening
+  on one Mac over time, and the binary has not changed since 2026-08-19, so a
+  rebuild invalidating a grant is ruled out as the cause. Granting it on
+  2026-12-12 and restarting the agent restored reads on the next start, and the
+  first pass published a local edit that had been waiting. Third, the refusal
+  itself behaved as principle 6 asks — it stopped, named the remedy, never
+  guessed and wrote — and then said so a quarter of a million times into a file
+  no one was reading. Nothing in this milestone covers *reaching a human*;
+  "assert that syncing is current rather than merely quiet" is about the
+  replica, not about telling anyone.
 
 - **Exercise what has never been exercised.** No code, and possibly the most
   valuable item here. [ARCHITECTURE.md](ARCHITECTURE.md) names four things still
@@ -431,6 +472,144 @@ to what it is running on.
   suite portable, and it still only ever tests the macOS versions these two Macs
   happen to be running.
 
+### Milestone 16 — Notes without peers (v1.9.0, proposed)
+
+Everything in this document so far assumes a second Mac. A user with one Mac has
+nothing to sync and is therefore not addressed by a single line of it — which is
+a strange position for a project whose engine has, incidentally, already built
+the four things Stickies itself lacks most.
+
+Stickies has no undo, no history, no search, no backup, and no trash. Delete a
+note and one confirmation later it is gone permanently. `Replica`, `NoteDigest`,
+`VersionVector`, `ContainerBackupStore`, and the `history` and `restore` commands
+already solve all of that, with zero peers and no transport configured. Sync is
+one consumer of that engine, not the engine. This milestone is mostly a naming
+and exposure problem rather than a building one, and that is the reason it is
+worth stating as a milestone instead of leaving implicit: the capability exists
+and no user can reach it.
+
+- **Trash, and recovery from it.** F8 tombstones carry recoverable content and
+  `stickiesctl restore` already reads them. What is missing is a verb that says
+  so: `trash` to list what Stickies destroyed and `restore --deleted` to bring one
+  back. This is the single feature most likely to be the reason someone installs
+  anything at all, because it is what they go looking for immediately after losing
+  a note, and it is close to free.
+
+- **Per-note time travel.** `history` and `restore` exist and operate on versions.
+  What they do not yet answer is "show me this note as it was last Tuesday",
+  which is the form the question actually takes. The retention needed to make the
+  answer usually-yes rather than sometimes-yes is Milestone 13's compaction work,
+  so the two are coupled; the surface is not.
+
+- **Search across every note, including deleted ones.** Stickies searches one
+  window at a time. Every note's text is already in SQLite, deleted ones
+  included, so `stickiesctl find` is a query rather than a feature. It is listed
+  after the two above despite being smaller because it solves an annoyance rather
+  than a loss.
+
+- **A local archive.** `export` already writes notes out; scheduling it into a
+  versioned archive in a folder the user picks is a backup at note granularity
+  rather than Time Machine's. It also runs the entire publish path against a
+  single peer, which means the one-Mac product and the sync product stay one
+  binary rather than diverging.
+
+Worth promoting alongside this: **Milestone 14's Markdown export**. It is
+scheduled as "a bridge, never in the sync path", which is the right description
+for a two-Mac user and the wrong priority for a one-Mac one, who mostly wants
+notes *out* — into a repo, an editor, a text file. Serving one Mac moves that
+milestone up without changing a word of what it is.
+
+What this is not: it is not a new storage model, it does not make StickiesSync
+the place notes live, and it does not weaken principle 2. Every item above reads
+from the replica and writes only through the existing apply path.
+
+### Milestone 17 — Shippable to a stranger (v1.10.0, proposed)
+
+This promotes **Signed and notarized distribution** out of Unscheduled, where it
+sits gated on "a decision rather than on work". The decision is whether this stops
+being personal. If it does, the work is larger than the decision and should be
+costed here rather than discovered later.
+
+[SPEC.md](SPEC.md) closes the Mac App Store permanently — the App Sandbox forbids
+reading another application's container and no entitlement lifts it — so direct
+distribution is the only channel that exists. That in turn requires precisely the
+four things SPEC lists as v1 non-goals: Developer ID signing, notarization, an
+auto-updater, and an onboarding wizard. They were non-goals because v1 is built
+from source by its user. Serving anyone else retires that sentence, and this
+milestone is the bill.
+
+- **Signing and notarization**, with a Developer ID and the hardened runtime, for
+  both `stickiesctl` and the agent. Unsigned software that asks for Full Disk
+  Access is indistinguishable from the thing Full Disk Access exists to stop.
+
+- **An onboarding flow that earns Full Disk Access rather than demanding it.**
+  One permission, once, is already the design — but a stranger granting the most
+  powerful switch in System Settings to an unfamiliar binary needs to be told what
+  it reads, what it never sends, and that the transport holds nothing readable.
+  `doctor` already checks and reports the denial with its remedy; what is missing
+  is the explanation before the ask. This is a trust problem that happens to have
+  a UI, not a UI problem.
+
+- **A bounded log.** `~/Library/Logs/StickiesSync.log` reached 131 MB on the Mac
+  this was written on — almost all of it one permission failure repeated every
+  thirty seconds for three months (see Milestone 8's *Keep the instrument
+  readable*). On a personal machine that hid a broken sync. On someone else's it
+  is both that and "this app filled my disk". Milestone 8 owns the fix; this
+  milestone only refuses to ship without it.
+
+- **An updater**, because a format this project does not own can break under an
+  OS release — the whole premise of Milestone 15 — and a user who built from
+  source can `git pull` while a user who downloaded a binary cannot. Milestone 15
+  pauses writes when the OS build changes; without an updater, pausing is where
+  that user permanently stays.
+
+What this is not: it is not hosting. Nothing here stores a note on a server, and
+the absence of a backend is what keeps the operating cost of selling this at
+roughly zero.
+
+### Milestone 18 — Licensing on the vault (v1.11.0, proposed)
+
+The obvious way to charge for this is per install, and it is wrong: a user who
+owns two Macs would buy the product twice to get the feature that only exists
+because they own two Macs. The architecture already supplies the right unit.
+Devices do not exist independently here — they pair into a shared vault with a
+shared key, over an authenticated channel, verified by a code carried between two
+screens (`Vault.swift`, `VaultStore.swift`, `Pairing.swift`). **The licence
+belongs to the vault, not to the install.**
+
+- **An entitlement stored in the vault at creation**, as a signed token verified
+  offline against a public key in the binary. The project already has keypairs
+  and sealing; this adds no cryptography it does not have.
+
+- **Inherited through `pair`.** A Mac joining a vault receives the entitlement
+  along with the vault key, because pairing already transfers vault material.
+  The second Mac is licensed by the act of joining. No activation server, no seat
+  count to phone home about, no network dependency in a tool whose transport may
+  be a folder on a disk.
+
+- **Seats as a vault property**, counted by the thing that already counts
+  devices, and reclaimed by Milestone 10's `forget-device`. That command was
+  scoped as hygiene for a Mac that leaves; it is also the entire seat-management
+  mechanism, which is a good sign the unit is the right one.
+
+- **A free tier that is Milestone 16 and a paid tier that is sync.** One binary,
+  one licence model, and an upgrade trigger that is the user buying a second Mac —
+  the exact moment the problem this project was built for becomes theirs. That
+  makes Milestone 16 the funnel rather than a detour from it.
+
+The leak is deliberate: someone can share a vault key and gain a seat. That is
+true of any offline entitlement, and here the vault key is also the key to every
+note in the vault, which is a sharper disincentive than any licence check. No DRM
+is proposed to close it, and building some would contradict principle 2 — a user
+whose licence check fails must still be left with working Stickies.
+
+**Ordering.** All three of these sit behind Milestone 8 without exception. Software
+that can still tombstone a container on a read returning nothing is not software to
+sell to a stranger, and "trustworthy unattended" is a far harder case to make to
+someone who did not write it. Milestone 9 comes before 17 for the reason the log
+bullet above demonstrates. Milestone 18 depends on both 16 and 17: there is no
+licence without a free tier to upgrade from and no delivery without a signed binary.
+
 ### Milestone 7 — LAN peer-to-peer (v2.0.0, optional)
 
 Bonjour discovery and a TLS socket between Macs on the same network, behind the
@@ -473,5 +652,13 @@ Not ordered, not versioned, and in two cases not obviously wanted.
 - **Verified support for macOS versions other than those tested.** Not a
   milestone but a standing condition: supporting a version means having tested
   against it, so this happens when a Mac running something else turns up.
-- **Signed and notarized distribution**, if the project ever stops being
-  personal. Gated on a decision rather than on work.
+- **Signed and notarized distribution** — promoted to Milestone 17, still gated
+  on the same decision rather than on work. The entry stays here as a pointer
+  because the decision, not the milestone, is what unblocks it.
+- **Read-only access from an iPhone**, via Milestone 11's object store plus a
+  small reader. This contradicts a stated non-goal rather than merely being
+  unbuilt: [SPEC.md](SPEC.md) rules out iOS on the grounds that Stickies is a Mac
+  application and there is nothing to sync to, which is correct about *sync* and
+  silent about *read*. A one-Mac user with a phone is still a two-device user.
+  Like Milestone 7, scheduling it would mean amending SPEC first, which is a
+  different kind of task from building it.

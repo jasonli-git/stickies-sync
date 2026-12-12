@@ -120,6 +120,7 @@ keeps an updated Mac talking to one that has not updated yet.
 | 73 | An apply re-checks that Stickies is still closed after taking its backup and again after writing; if it has been opened, nothing is left written (the backup is put back if the write had begun), Stickies is not relaunched, and the refusal says the next pass tries again. A write that fails without changing anything is not "restored" | Stickies opened by hand between the quit and the write reads the container as it was and saves that back later, after which the next reconcile takes the old text for a fresh edit here and sends it everywhere — the hazard the spec's write-path paragraph is about, until now covered by nothing between the quit and the relaunch. A read-only container used to end in `rollbackFailed`, "the container may be inconsistent", when nothing had been touched: the restore removes the directory first, and that failed too. Comparing the container with the backup byte for byte first tells the two apart |
 | 74 | `restore --all` puts every note back as this Mac last synced it, in one apply: live notes where the container differs from the replica, removal of notes the replica holds as deleted, and nothing for a note the replica has never seen or could not read. The large-change refusal names it as the remedy for a restored or replaced container | Found while writing the recovery section (#59): the refusal used to say to put notes back with `restore <id>`, one at a time. The guard refuses only while more than half the notes are at stake, so once the notes not yet put back were a minority, the next pass — the agent's, or `restore`'s own — recorded their older text as fresh edits and sent it to every Mac. Measured in a two-Mac test, kept as `oneAtATimeIsTheTrap`. One apply under the writer lock leaves no pass in between. Lives in `StickiesSyncKit` (`LastSynced`) because it joins the replica to the container. Rejected: a persisted "held change" that a later command undoes, which is more state to go stale for the same result |
 | 75 | A Stickies container that does not exist reads as no notes, so a Mac that has never opened Stickies syncs: it publishes, and an apply into it is refused with `stickiesNeverOpened` — a warning, before any quit or backup — until the person opens Stickies once. Absence is told by the listing's error (`fileReadNoSuchFile` or `ENOENT`), never by `fileExists`; a container that exists and cannot be listed still throws. `doctor` calls it a warning, and `agent install` installs with a note instead of refusing | Pairing a fresh Mac is ordinary since Milestone 5, and every pass on one failed with "The folder “Stickies” doesn’t exist". Reading absence as empty is safe here because the empty-container guard (#63) still refuses if this Mac had recorded notes before. The container is not created by hand: macOS makes it on the app's first launch, with metadata a hand-made directory would lack, and a guess at that is a write the project cannot vouch for (SPEC principle 6). Rejected: launching Stickies to make macOS create it, which opens an app on a Mac whose owner has never chosen to |
+| 76 | A watching agent posts a macOS notification when passes have failed for an hour, and once more when one completes; nothing for warnings, nothing while a failure persists. Judged from `last-pass.plist` (`FailureAlert`), which gains `alertedAt`, so the hour runs from the streak's real start and "said once" outlives a restart. Posted with `osascript`'s `display notification`, the text passed as arguments. Not in a dry run | The open question #71 left: on 2026-12-12 the log had gone unread for three months, and `doctor` answers only when asked. Measured the same day under macOS 27 from a `launchd` job in the user's session: the notification appeared both times, with no permission prompt. An hour clears the ten-minute backoff ceiling (#61) several times, so a lock held through a long pass or a folder briefly absent never posts. "Failing" means what `doctor` means, so the two never disagree. A notice that cannot be posted is still marked as said and logged once, since retrying every pass would only repeat the failure into the log. Rejected: `UNUserNotificationCenter`, which needs an app bundle to hold the permission; a notification at install time to prove the channel, which the measurement made unnecessary; notifying on a quiet peer, deferred (TODO.md) because it needs a threshold a closed laptop does not trip |
 
 ## Module Layout
 
@@ -175,6 +176,7 @@ Sources/
     LastSynced.swift         What puts the container back as last synced (#74).
     PassRecord.swift         This Mac's last pass, kept for doctor (#71).
     SyncHealth.swift         Judges whether this Mac and each peer are syncing (#71).
+    FailureAlert.swift       When a failing agent posts a notification, and posting it (#76).
   stickiesctl/            CLI. Presentation only — no logic worth testing lives here.
     StickiesCTL.swift        Command tree.
     CLISupport.swift         Shared --home option, table rendering, stderr reporting.
@@ -754,13 +756,17 @@ the exchange is arithmetic an attacker can also do.
   and the only signal is one warning per pass in the log. That is the intended
   direction to fail in, but it does mean silence in the log is what tells you a
   note is healthy, not the note's presence in the folder.
-- **`doctor` asserts syncing only when someone runs it.** #71 makes "is this
-  Mac syncing, and are the others" a question with an answer, but nothing asks
-  it unprompted; a Mac whose agent stops is still silent until a person runs
-  `doctor` on it or on a peer. How a failing agent should reach a human is
-  parked in [TODO.md](TODO.md). A peer's heartbeat is to the hour, so "within
-  the last hour" is as fine as it gets, and a peer on a version before #71 has
-  none at all and is reported as such until it is upgraded.
+- **Only a running agent whose passes fail posts a notification.** #76 covers
+  passes that throw or complete without publishing. An agent that is not
+  running — unloaded, failing before its first pass (a missing vault or sync
+  folder), or in a crash loop — posts nothing, nor does a peer that has gone
+  quiet; those are still silent until a person runs `doctor` on this Mac or a
+  peer. The notification is shown once: under Focus or Do Not Disturb it waits
+  in Notification Center, and if it is dismissed unread nothing repeats it. A
+  clock stepped back during a streak delays it by the step. A peer's heartbeat
+  is to the hour, so "within the last hour" is as fine as it gets, and a peer
+  on a version before #71 has none at all and is reported as such until it is
+  upgraded.
 - **The writer lock is advisory, and binds only this tool.** #69 keeps
   `stickiesctl` processes from overlapping; nothing stops another program, or a
   person in Finder, from changing the container mid-pass, and Stickies itself is

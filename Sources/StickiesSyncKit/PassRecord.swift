@@ -20,13 +20,27 @@ public struct PassRecord: Codable, Equatable, Sendable {
     /// Set while passes are failing: since when, and the latest reason.
     public var failingSince: Date?
     public var failure: String?
+    /// When a notification said this failing streak had gone on too long
+    /// (#76). Kept here rather than in the agent's memory so that an agent
+    /// restarted mid-streak — a reboot, a crash — does not say it again.
+    /// Cleared with the rest of the streak by the next completed pass; absent
+    /// from records written before it existed, which decode as `nil`.
+    public var alertedAt: Date?
 
-    public init(succeededAt: Date? = nil, warnings: [String] = [], attemptedAt: Date, failingSince: Date? = nil, failure: String? = nil) {
+    public init(
+        succeededAt: Date? = nil,
+        warnings: [String] = [],
+        attemptedAt: Date,
+        failingSince: Date? = nil,
+        failure: String? = nil,
+        alertedAt: Date? = nil
+    ) {
         self.succeededAt = succeededAt
         self.warnings = warnings
         self.attemptedAt = attemptedAt
         self.failingSince = failingSince
         self.failure = failure
+        self.alertedAt = alertedAt
     }
 }
 
@@ -87,9 +101,19 @@ public struct PassRecordStore: Sendable {
             warnings: old?.warnings ?? [],
             attemptedAt: now,
             failingSince: old?.failingSince ?? now,
-            failure: reason
+            failure: reason,
+            alertedAt: old?.alertedAt
         )
         update(to: next, at: now) { old in old.failure == reason }
+    }
+
+    /// Notes that the failing streak in the record has been told to a person.
+    /// Written whatever the throttle says: a second notification is the thing
+    /// this exists to prevent.
+    public func markAlerted(at now: Date) {
+        guard var record = read(), record.failure != nil else { return }
+        record.alertedAt = now
+        write(record)
     }
 
     /// Never throws: failing to keep the record must not fail the pass it
@@ -98,6 +122,10 @@ public struct PassRecordStore: Sendable {
         if let old = read(), sameAsBefore(old), now.timeIntervalSince(old.attemptedAt) < Self.refreshInterval {
             return
         }
+        write(next)
+    }
+
+    private func write(_ next: PassRecord) {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml
         guard let data = try? encoder.encode(next) else { return }

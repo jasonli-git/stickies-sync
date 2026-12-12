@@ -62,7 +62,8 @@ on, and it is tracked in [ROADMAP.md](ROADMAP.md).
   later edit keeps the note and the other becomes a second sticky in a
   distinctive colour. Both Macs derive the same copy independently.
 - **Runs in the background** *(built)* — `stickiesctl agent install` sets up a
-  `launchd` job that syncs at login.
+  `launchd` job that syncs at login. If its passes fail for an hour it posts a
+  notification, and another when they recover.
 - **End-to-end encryption** *(built)* — every record and manifest in the sync
   folder is sealed with a key shared by your Macs and by nothing else, so iCloud
   Drive carries ciphertext it cannot read. A subtree published by anything without
@@ -317,6 +318,11 @@ Mac can read Stickies, whether its passes are succeeding, and when each other Ma
 last completed one. Then find what you see below. Your notes live in Stickies on
 every Mac that syncs, so none of these remedies has to rescue them from the sync
 folder.
+
+**A notification says notes have stopped syncing on this Mac.** The agent posts
+one when its passes have failed for an hour, and one more when they succeed
+again; it says nothing in between, so the first is worth acting on. Its text is
+the reason the last pass gave. Continue with the next item.
 
 **Notes stopped arriving, and doctor says this Mac is not syncing.** Run
 `stickiesctl agent status`, then read the end of `~/Library/Logs/StickiesSync.log`,

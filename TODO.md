@@ -5,12 +5,13 @@ Working list for the current milestone. Longer-horizon items live in
 
 ## Now
 
-Milestone 8 — Trustworthy unattended — on `milestone/m8-trustworthy-unattended`,
-started 2026-12-12. Deliverable: nothing in [ROADMAP.md](ROADMAP.md)'s Milestone 8
-list can lose a note or fail without saying so; it gates 1.0.0. Every task below is
-done, released as 1.0.0-rc.1 (2026-12-12). Next: the milestone's PR, then
-installing the candidate on both Macs and the field run below. 1.0.0 follows
-that run.
+Milestone 8 — Trustworthy unattended — released as 1.0.0-rc.1 and installed on
+both Macs (2026-12-12). Current focus: the field run below, which gates 1.0.0.
+Three changes have landed since the candidate and ship in the 1.0.0 build: the
+one-line log reason, syncing on a Mac that has never opened Stickies (#75), and
+the failure notification (#76). To resume: check `doctor` on both Macs, make an
+edit on each, and once a few days have passed unattended, build 1.0.0 and
+reinstall it on both (re-granting Full Disk Access).
 
 ## Open
 
@@ -134,6 +135,24 @@ italics; it is not repeated here.
       Mac publishes; applying waits, with a warning, until Stickies has been
       opened once, rather than creating the container by hand. 8 tests, 351 in
       total. Ships in the next build, with the log fix.
+- [x] **Tell a person when the agent has stopped syncing** — decided 2026-12-12
+      from the parked question below: a macOS notification. Measured first: a
+      `launchd` job in the user's session posting through `osascript`'s `display
+      notification` appeared both times it was tried, with no permission prompt.
+      Done 2026-12-12 (#76), on `feature/failure-notification`: one notification
+      when passes have failed for an hour, one when they succeed again, nothing
+      for warnings and nothing repeated; judged from `last-pass.plist`, so a
+      restart neither resets the hour nor repeats it. 8 tests. Ships in the next
+      build, with the log fix.
+
+### After 1.0.0
+
+- [ ] **Notify when a peer has gone quiet.** #76 covers this Mac's own failing
+      passes only; a Mac whose agent has stopped altogether, or that is off,
+      posts nothing, and the peer that could notice says it only in `doctor`.
+      Needs a threshold that does not fire for a laptop closed over a weekend —
+      `SyncHealth.quietPeerAfter` (a day) is the starting point. Deferred on
+      2026-12-12 to keep 1.0.0 to what has been measured.
 
 ## Milestone 0 — Scaffolding ✅
 
@@ -565,12 +584,10 @@ published by anything that lacks the key is refused rather than applied.
 
 ## Parked / needs user input
 
-- **How should a failing agent reach a human?** Nothing in Milestone 8 does: the
-  log is the only channel, and on 2026-12-12 it had gone unread for three
-  months. Options differ in kind rather than degree — a macOS notification from
-  the agent, a `doctor` line, a status file another tool polls — and the first
-  is a new posture for a process with no UI. Waiting on a decision about which,
-  if any, belongs in 1.0.0.
+- Done 2026-12-12: **How should a failing agent reach a human?** A macOS
+  notification from the agent, decided after measuring that one reaches the
+  user from a `launchd` job. Built as #76; the quiet-peer half is under **After
+  1.0.0** in Open.
 
 - Done 2026-08-18: F2 split into F2 (replicated: text, formatting, attachments,
   colour, translucency, float-on-top) and F2a (captured but machine-local: frame,

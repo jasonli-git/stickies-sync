@@ -89,7 +89,10 @@ struct SyncCommand: ParsableCommand {
             service: service,
             replica: replica,
             interval: interval,
-            logBound: bound.isWritten(through: STDOUT_FILENO) ? bound : nil
+            logBound: bound.isWritten(through: STDOUT_FILENO) ? bound : nil,
+            // Not for a dry run: its passes record nothing, so it would only
+            // ever be judging a record some earlier process left behind.
+            alerter: dryRun ? nil : FailureAlerter(store: .forHome(container.home), notifier: ScriptNotifier())
         )
         // Before the banner, so a log already past the limit — one left by an
         // agent from before the bound existed — is set aside first, and the
@@ -242,12 +245,16 @@ private final class SyncRunner: @unchecked Sendable {
     /// failed — said once, and then the log is left to grow rather than the
     /// failure repeating into it.
     private var logBound: LogBound?
+    /// Posts a notification when passes have failed for an hour, and when
+    /// they recover (#76).
+    private let alerter: FailureAlerter?
 
-    init(service: SyncService, replica: Replica, interval: TimeInterval, logBound: LogBound?) {
+    init(service: SyncService, replica: Replica, interval: TimeInterval, logBound: LogBound?, alerter: FailureAlerter?) {
         self.service = service
         self.replica = replica
         self.backoff = RetryBackoff(base: interval)
         self.logBound = logBound
+        self.alerter = alerter
     }
 
     /// Applies the bound now, waiting for any pass in progress to finish first.
@@ -263,6 +270,11 @@ private final class SyncRunner: @unchecked Sendable {
             // Every other trigger waits out the backoff, and is dropped rather
             // than deferred: the timer will offer another before long.
             guard explicit || backoff.allowsAttempt(at: now) else { return }
+
+            // Judged on every pass that runs, reported or not: an hour of
+            // failure is reached by a pass the log is deliberately silent about.
+            let before = alerter?.recordBeforePass()
+            defer { alert(before: before, at: now) }
 
             do {
                 let outcome = try service.syncOnce()
@@ -301,6 +313,19 @@ private final class SyncRunner: @unchecked Sendable {
                 enforceLogBound(at: now)
             }
         }
+    }
+
+    private func alert(before: PassRecord?, at now: Date) {
+        guard let event = alerter?.check(before: before, now: now) else { return }
+        switch event {
+        case .posted(.failing):
+            print("\(Self.timestamp(now)) Posted a notification that passes have failed for over an hour; none more until one succeeds.")
+        case .posted(.recovered):
+            print("\(Self.timestamp(now)) Posted a notification that passes are succeeding again.")
+        case .notPosted(_, let reason):
+            printError("\(Self.timestamp(now)) could not post a notification, and will not retry it: \(reason)")
+        }
+        enforceLogBound(at: now)
     }
 
     /// Checked after a pass has written something, since only then can the log

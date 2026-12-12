@@ -27,7 +27,8 @@ objects between a person's own Macs.
   middle two meet.
 - **External dependencies:** exactly one, `swift-argument-parser`. Everything
   else is Foundation, AppKit, CoreServices, SQLite3 and CryptoKit.
-- **Permissions:** grant Full Disk Access to whatever runs `stickiesctl` (#51).
+- **Permissions:** grant Full Disk Access to whatever runs `stickiesctl` (#51); macOS 27
+  requires it (#60).
   Whether the container strictly requires it varies between Macs in a way this
   project cannot yet explain — one reads it with no grant at all, another was
   denied until the grant was added. The Mac App Store is closed off regardless,
@@ -103,6 +104,7 @@ keeps an updated Mac talking to one that has not updated yet.
 | 58 | Pairing is verified by a code the user carries between the two Macs, not by anything in the folder | Anything with write access to the folder can publish a pairing request of its own and be handed the vault, so the folder cannot establish who is asking. A person standing at both Macs can. Twelve characters rather than eight, because the attack is grinding a keypair whose code matches the one about to be read out, and 40 bits of that is hours of GPU time where 60 bits is not. The reverse direction is deliberately unverified: an attacker who replaces the *grant* cannot produce the vault key, so the joining Mac ends up unable to open anything — a denial of service, not a compromise, provided it is loud, which is why `pair complete` and `vault status` count what actually opens |
 | 36 | A tombstone row carries no content of its own | The version recorded before the deletion already holds it, and duplicating it would double the storage for every deleted note. `newestRecoverableVersion` skips deletions to find it |
 | 59 | The recovery procedure is a section of [README.md](README.md), not a seventh document | The doc set is six files, each answering one question, and a `RUNBOOK.md` would answer "how do I run it" alongside the file that already does. What a person needs when syncing has gone wrong is also what they need when setting it up — which Mac holds the key, what `vault status` means, what a conflict copy is — so the remedies belong next to the commands rather than in a document nobody opens until the bad day. Rejected: this file, because a decisions log explains why the system is shaped as it is and interleaving step-by-step recovery would wreck that; and [TODO.md](TODO.md), which is a worklist and would make the procedure disappear when the work closed |
+| 60 | On macOS 27, reading the Stickies container requires Full Disk Access. **Refines #51** for 27 onward; #51's "assume nothing" still stands for earlier releases | Measured on the Mac mini, 2026-12-12. On 26 this Mac read Stickies' container with no grant (#51's re-measurement), and its agent synced from 2026-08-19 until a last publish at 20:49 on 2026-09-14; macOS 27 installed at 21:13 that evening, and every agent start after it logged `container: NOT READABLE` through 27.0.1 and 27.2.1. On 2026-12-12 the system TCC database held no Full Disk Access entry for `~/bin/stickiesctl`, and the binary was unchanged since 2026-08-19, so a rebuild does not explain it. Granting Full Disk Access and restarting the agent restored reads on the next start. The denial surfaced as `Operation not permitted`, not as an empty listing, so the code needs no change: `doctor`, the banner and the per-pass error already name the remedy. What failed was that nobody read them for three months — see [ROADMAP.md](ROADMAP.md) Milestone 8, *Keep the instrument readable*. Rejected: treating this as settling #51 for every release; the laptop's mid-session lapse on 26 is still unexplained |
 
 ## Module Layout
 
@@ -244,7 +246,7 @@ The five questions Milestone 0 left open, and what measurement showed:
 | Where per-note colour lives | **In `.SavedStickiesState`, not the RTF.** Colour, translucency, and geometry are all readable without parsing rich text at all |
 | Exact state key spellings and types | The table above |
 | Is the state file written live or only at quit? | **Live.** Creating a note wrote the file immediately while Stickies ran, and quitting afterwards changed nothing. The quit cycle is therefore needed for writes only — Milestone 3's watcher can read freely |
-| Is Full Disk Access required? | **No** (#19). A process denied both `TCC.db` and `~/Library/Safari` read the container without error |
+| Is Full Disk Access required? | **On macOS 27, yes** (#60). On 26 it varied between Macs (#51); the original "no" (#19) came from a process denied both `TCC.db` and `~/Library/Safari` that still read the container |
 
 One measurement is still missing: whether a window *move or resize* is flushed
 immediately or on a delay. Note creation was flushed at once, and the binary has
@@ -578,14 +580,20 @@ the exchange is arithmetic an attacker can also do.
 - **Only macOS 26.6.1 has been verified.** The package's deployment target is
   macOS 14 because nothing built so far needs anything newer, but that is a
   compile-time floor, not a statement about the format. No older release has
-  been tested against.
+  been tested against. macOS 27.2.1 runs in the field without being verified:
+  on 2026-12-12 `doctor` reported ok (no unrecognised entries, state and notes
+  agreeing) and passes applied in both directions, but the goldens are still
+  the ones captured on 26.6.1.
 - **A TCC denial may be indistinguishable from an empty directory.** Denials
   normally surface as `NSFileReadNoPermission`, which the probe reports
   precisely. If a future macOS gates app containers and returns an empty listing
-  instead, doctor would report "no notes" on a Mac that has plenty.
-- **Whether the container needs a Full Disk Access grant is unresolved** (#51).
-  Two Macs disagree, and the difference is not explained. Grant it and the
-  question goes away; the code no longer claims either answer.
+  instead, doctor would report "no notes" on a Mac that has plenty. macOS 27's
+  new gating surfaced as `Operation not permitted` (#60), so this has still not
+  been observed.
+- **Whether the container needs a Full Disk Access grant depends on the
+  release.** macOS 27 requires it (#60). On 26 two Macs disagreed and the
+  difference is not explained (#51). Grant it and the question goes away; the
+  code still claims neither answer.
 - **The agent survives a reboot** — verified 2026-08-18 on the laptop. A cold
   `launchd` start at login, with no terminal and no granted process anywhere in
   the chain, logged `container: readable`, completed its initial pass and resolved
@@ -599,7 +607,11 @@ the exchange is arithmetic an attacker can also do.
   out recurring — it only shows the agent starts correctly. If it does recur the
   agent keeps running and keeps failing, and the per-pass errors in
   `~/Library/Logs/StickiesSync.log` are the only thing that will say so. Silence
-  in that log is not proof of syncing; the absence of errors is.
+  in that log is not proof of syncing; the absence of errors is. A second loss of
+  access, on the mini, had a cause: the upgrade to macOS 27 on 2026-09-14 (#60).
+  It went unnoticed until 2026-12-12 — exactly the consequence described here —
+  while the agent logged the same error every thirty seconds. The laptop's
+  mid-session lapse on 26 is still unexplained.
 - **Doctor counts state entries without reading them.** It checks only that
   `.SavedStickiesState` parses as an array; the entries themselves are parsed by
   `StickiesReader`, so `list` and `export` will report a malformed entry that

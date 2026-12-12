@@ -216,15 +216,17 @@ before a release can call itself 1.0.0.
   "stated once, at onset" rule never sees it. The fix is the same gate on the
   thrown path, plus backoff — today it retries on the 30-second backstop timer
   and on every FSEvents trigger, indefinitely. The ceiling is the lesser half.
-  Second, the access lapse is not laptop-only: this is the mini, and its own
-  early passes read the container. The system TCC database on the mini holds
-  no Full Disk Access entry for `~/bin/stickiesctl` at all — not one switched
-  off, none — so the early reads succeeded without it, and then macOS stopped
-  allowing them. That is the "observed both ways" in [SPEC.md](SPEC.md) happening
-  on one Mac over time, and the binary has not changed since 2026-08-19, so a
-  rebuild invalidating a grant is ruled out as the cause. Granting it on
-  2026-12-12 and restarting the agent restored reads on the next start, and the
-  first pass published a local edit that had been waiting. Third, the refusal
+  Second, the access loss had a cause, and it was macOS 27: the mini last
+  published at 20:49 on 2026-09-14, macOS 27 installed at 21:13 that evening, and
+  every agent start since has been denied. On 26 the same Mac read the container
+  with no grant, and on 2026-12-12 its TCC database held no Full Disk Access entry
+  for `~/bin/stickiesctl`; the binary has not changed since 2026-08-19, so a
+  rebuild is ruled out. Granting it and restarting the agent restored reads on the
+  next start, and the first pass published a local edit that had been waiting
+  (ARCHITECTURE #60). The laptop's mid-session lapse on 26 is a separate event and
+  still unexplained. This is also Milestone 15's case arriving before Milestone 15:
+  a platform change landed on Apple's schedule, and nothing paused or asked for a
+  re-check. Third, the refusal
   itself behaved as principle 6 asks — it stopped, named the remedy, never
   guessed and wrote — and then said so a quarter of a million times into a file
   no one was reading. Nothing in this milestone covers *reaching a human*;

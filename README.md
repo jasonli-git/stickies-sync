@@ -236,11 +236,13 @@ Every command takes `--home <path>` to read a synthetic container instead of the
 real one, which is how the test suite exercises them.
 
 **Grant Full Disk Access to whatever runs `stickiesctl`** — the terminal you use
-it from, and the binary itself if you install the background agent. Whether macOS
-strictly requires it to read Stickies' container turns out to vary between Macs
-(see decision #51 in [ARCHITECTURE.md](ARCHITECTURE.md)); granting it removes the
-question. `doctor` tells you if it is missing, and `agent install` refuses rather
-than installing a daemon that would read nothing.
+it from, and the binary itself if you install the background agent. macOS 27
+requires it to read Stickies' container; on macOS 26 it varied between Macs (see
+decisions #51 and #60 in [ARCHITECTURE.md](ARCHITECTURE.md)). Granting it removes
+the question. `doctor` tells you if it is missing, and `agent install` refuses
+rather than installing a daemon that would read nothing. An agent installed
+before an OS upgrade is not re-checked: after one, check that the latest
+`container:` line in `~/Library/Logs/StickiesSync.log` says `readable`.
 
 StickiesSync cannot be sandboxed or shipped through the Mac App Store, because the
 sandbox forbids reading another application's container regardless of TCC.

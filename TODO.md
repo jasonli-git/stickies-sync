@@ -3,6 +3,27 @@
 Working list for the current milestone. Longer-horizon items live in
 [ROADMAP.md](ROADMAP.md).
 
+## Now
+
+Milestone 8 — Trustworthy unattended — is next and not started. Its scope is in
+[ROADMAP.md](ROADMAP.md); its tasks are written here when it starts, on
+`milestone/m8-trustworthy-unattended`. The item with field evidence behind it is
+from 2026-12-12: a pass that throws is printed every thirty seconds and never
+reaches `PassReporter`, which buried three months of denied reads on the mini.
+
+## Open
+
+- [ ] **`sync` fails outright on a Mac that has never opened Stickies** —
+      `The folder "Stickies" doesn't exist`. Found in Milestone 5 by pairing a
+      synthetic Mac with no container; still present on 2026-12-12, since
+      `StickiesReader.read` lists the container with `contentsOfDirectory`, which
+      throws on an absent directory. Pairing a fresh Mac is a normal thing to do
+      since Milestone 5. The fix is narrow — distinguish "the directory is
+      absent" (a Mac that has never run Stickies, so an empty snapshot) from
+      "cannot list it" (a permission denial, which must keep throwing, per the
+      limitation that a TCC denial can look like an empty directory). The write
+      path would need to create the container too.
+
 ## Milestone 0 — Scaffolding ✅
 
 - [x] SwiftPM package targeting macOS 14+, Swift 6 language mode, with
@@ -319,7 +340,7 @@ Working list for the current milestone. Longer-horizon items live in
   re-run were needed to break it. Worth distrusting any conclusion of the form
   "X is not required" that rests on a negative observation from a single machine.
 
-## Milestone 5 — End-to-end encryption ⏳
+## Milestone 5 — End-to-end encryption ✅
 
 Deliverable: nothing readable, and nothing believable, in the sync folder. Every
 record and manifest is sealed under a key the transport never sees; a subtree
@@ -396,7 +417,7 @@ published by anything that lacks the key is refused rather than applied.
       warning is stated at onset and again when it clears, never every thirty
       seconds. In the library rather than the CLI for #8's reason: the menu bar
       app needs the same judgement. Nine tests, 225 in total.
-- [ ] ~~**A pass that only warns is logged as nothing at all.**~~ `SyncRunner.run`
+- [x] ~~**A pass that only warns is logged as nothing at all.**~~ `SyncRunner.run`
       guards on `outcome.didAnything || label != nil`, and `didAnything` counts
       adopted notes and local changes but not warnings — so a pass that finds a
       peer it cannot open, or has its apply refused because Stickies is frontmost,
@@ -430,14 +451,6 @@ published by anything that lacks the key is refused rather than applied.
   sat in the folder that it could not open, which is precisely the silent failure
   this milestone introduces. Warnings now print on both paths, and the summary
   distinguishes "none have published" from "none this vault can read".
-- Note: **`sync` fails outright on a Mac that has never opened Stickies** —
-  `The folder "Stickies" doesn't exist`. Found by pairing a synthetic Mac with no
-  container. Pre-existing, not introduced here, but Milestone 5 is what makes it
-  reachable: pairing a fresh Mac is now a normal thing to do. The fix is narrow —
-  distinguish "the directory is absent" (a Mac that has never run Stickies, so an
-  empty snapshot) from "cannot list it" (a permission denial, which must keep
-  throwing, per the limitation that a TCC denial can look like an empty
-  directory). The write path would need to create the container too.
 
 ## Parked / needs user input
 
@@ -448,9 +461,9 @@ published by anything that lacks the key is refused rather than applied.
   left alone on inspection — it describes the receiving Mac, where a note now
   reappears in place more reliably than before, so it was never wrong.
 
-- **Still open.** [SPEC.md](SPEC.md) says StickiesSync "requires Full Disk Access
-  to read another application's container", and gives that as the reason the Mac
-  App Store is out of scope. Measurement contradicted the first half (ARCHITECTURE #19): no
-  permission is needed. The App Store conclusion still holds, but because of the
-  sandbox. The spec is only edited on request — say the word and both sentences
-  get corrected.
+- Done 2026-08-18 (0.5.3, 0.5.4): [SPEC.md](SPEC.md)'s two Full Disk Access
+  sentences were corrected. It now says the requirement has been observed both
+  ways and that the utility checks rather than assumes, and it rests the Mac App
+  Store exclusion on the sandbox. macOS 27 has since made the grant required
+  (ARCHITECTURE #60); SPEC's wording still holds, so nothing further is asked
+  of it.
